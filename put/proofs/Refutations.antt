@@ -1,0 +1,1303 @@
+-- Runs that the claim must accept, and some that it must refuse. Taking a call out of the program breaks our proofs by
+-- name, which says nothing about the claim. These are about the claim alone, so this imports nothing else of `put`.
+--
+-- They are about `put d out`, and some command lines that it must refuse. The arguments, paths and numbers are written
+-- out here, so that a change of the claim's own names is noticed too.
+--
+-- A verdict allows any way to share the calls out among sessions. The accepted runs are stated just as a verdict would,
+-- and what is said with `NoExit` holds however the calls are shared out. `Refuses` fixes the sessions of the earlier
+-- calls as the claim numbers them, but not that of the call that it refuses.
+--
+-- `clash`, `has_a_name`, `were_files`, `are_files` and the first lemmas on Booleans follow those in Rattle's own
+-- tests/programs/cp/proofs/Refutations.antt (Apache-2.0).
+
+from Prim.Native.Nat use Ordering, suc, zero, ℕ, ◌+◌, ◌≤◌
+use Prim.Native.String as Text
+from Prim.Native.String use String
+from Rattle.put.specs.Claim use
+    AllExpected, Allowed, Exits, Failed, IsAtEnd, IsDraftOf, IsExpected, IsFilled, IsGoodWrite,
+    IsNewFile, Names, OnlyTells, Succeeded, TriedToRename, WasCreated, WasOpened, asks, begins, closes,
+    creates, did, is_call, is_creation, is_digit, is_dots, is_good, is_name, lacks, named, names_in,
+    opens_directory, reads, removes_after, removes_instead, renames, succeeded, syncs,
+    syncs_directory, target_of, writes
+from Rattle.std.specs.Lemmas.Claims use at_the_last, kept_throughout
+from Rattle.std.specs.Lemmas.Files use no_files, stage_after
+from Rattle.std.specs.System.Files use
+    AreFiles, Kept, Stage, WithFiles, first_stage, misused, next_stage, stage_in
+from Rattle.std.specs.System.Fs.Clauses use AreAll, IsRead, IsWrite
+from Rattle.std.specs.System.Fs.Control use IsSync
+from Rattle.std.specs.System.Fs.Paths use IsRemoval, IsRename
+from Rattle.std.specs.System.Io use bytes_in, bytes_out
+from RattleDenotation.Platform use Exchange, SystemRequest
+from RattleDescriptions.Io.Sessions use
+    AlwaysInSessions, Log, Throughout, a_start, all_calls, history, is_start, no_calls, then_call
+from RattleDescriptions.Program use EndsInSessions
+from RattleGenerated.Prelude use None, Option, Some
+from RattleGuarantees.Calls use is_named
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Options use all, any
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, length-append
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Booleans and lists
+
+abbrev Holds : Bool → Type 0
+Holds b = b ≡ true
+
+clash : {b : Bool} → Holds (not b) → ¬ (Holds b)
+clash no_ yes_ = let wrong = ap not (sym yes_) ∙ no_ in cc only wrong
+
+both : {a b : Bool} → Holds a → Holds b → Holds (a && b)
+both first second i = first i && second i
+
+halves : (a b : Bool) → Holds (a && b) → Holds a × Holds b
+halves true _ e = (refl, e)
+halves false _ e = absurd (cc only e)
+
+on_left : {a : Bool} (b : Bool) → Holds a → Holds (a || b)
+on_left b e i = e i || b
+
+on_right : {b : Bool} (a : Bool) → Holds b → Holds (a || b)
+on_right true _ = refl
+on_right false e = e
+
+one_of : (a b : Bool) → Holds (a || b) → Holds a ⊎ Holds b
+one_of true _ _ = inl refl
+one_of false _ e = inr e
+
+either_way : {A B C : Type 0} → A ⊎ B → (A → C) → (B → C) → C
+either_way (inl a) one _ = one a
+either_way (inr b) _ other = other b
+
+or_false : (b : Bool) → (b || false) ≡ b
+or_false true = refl
+or_false false = refl
+
+and_true : (b : Bool) → (b && true) ≡ b
+and_true true = refl
+and_true false = refl
+
+and_or_false : (b : Bool) → ((b && false) || false) ≡ false
+and_or_false true = refl
+and_or_false false = refl
+
+or_regroup : (a b c : Bool) → (a || (b || c)) ≡ ((a || b) || c)
+or_regroup true _ _ = refl
+or_regroup false _ _ = refl
+
+and_regroup : (a b c : Bool) → (a && (b && c)) ≡ ((a && b) && c)
+and_regroup true _ _ = refl
+and_regroup false _ _ = refl
+
+any_and_one : (test : Exchange → Bool) (calls : List Exchange) (call : Exchange)
+    → any test (calls ++ [ call ]) ≡ (any test calls || test call)
+any_and_one test [] call = or_false (test call)
+any_and_one test (first ∷ rest) call =
+    (λ i. test first || any_and_one test rest call i)
+    ∙ or_regroup (test first) (any test rest) (test call)
+
+all_and_one : (test : Exchange → Bool) (calls : List Exchange) (call : Exchange)
+    → all test (calls ++ [ call ]) ≡ (all test calls && test call)
+all_and_one test [] call = and_true (test call)
+all_and_one test (first ∷ rest) call =
+    (λ i. test first && all_and_one test rest call i)
+    ∙ and_regroup (test first) (all test rest) (test call)
+
+abbrev last_or : Exchange → List Exchange → Exchange
+last_or other [] = other
+last_or _ (call ∷ rest) = last_or call rest
+
+is_last : (other call : Exchange) (calls : List Exchange) → last_or other (calls ++ [ call ]) ≡ call
+is_last _ _ [] = refl
+is_last _ call (one ∷ rest) = is_last one call rest
+
+-- All but the last.
+abbrev front : List Exchange → List Exchange
+front [] = []
+front [ _ ] = []
+front (first ∷ second ∷ rest) = first ∷ front (second ∷ rest)
+
+is_front : (calls : List Exchange) (call : Exchange) → front (calls ++ [ call ]) ≡ calls
+is_front [] _ = refl
+is_front [ _ ] _ = refl
+is_front (first ∷ second ∷ rest) call = λ i. first ∷ is_front (second ∷ rest) call i
+
+abbrev but_first : List Exchange → List Exchange
+but_first [] = []
+but_first (_ ∷ rest) = rest
+
+-- ---- What `IsFilled` and `IsAtEnd` say of a list of calls, as tests that compute
+
+it_succeeded : (call : Exchange) → Succeeded call → Holds (succeeded call)
+it_succeeded call (_, gave) i = succeeded (record call { result = gave i })
+
+all_wrote : (descriptor : ℕ) (written : List Exchange)
+    → AreAll (IsGoodWrite descriptor) written
+    → Holds (all succeeded written)
+all_wrote _ [] _ = refl
+all_wrote descriptor (call ∷ rest) (good, others) =
+    both (it_succeeded call good.1) (all_wrote descriptor rest others)
+
+all_succeeded : {draft bytes : List ℕ} {calls : List Exchange}
+    → IsFilled draft bytes calls
+    → Holds (all succeeded calls)
+all_succeeded it =
+    let wrote : Holds (all succeeded (it.opening ∷ it.written)) =
+      both (it_succeeded it.opening (it.descriptor, it.is_new.1))
+        (all_wrote it.descriptor it.written it.are_writes) in
+    let synced : Holds (all succeeded ((it.opening ∷ it.written) ++ [ it.sync ])) =
+      all_and_one succeeded (it.opening ∷ it.written) it.sync
+      ∙ both wrote (it_succeeded it.sync it.synced.1) in
+    (λ i. all succeeded (sym it.are_all i))
+    ∙ all_and_one succeeded ((it.opening ∷ it.written) ++ [ it.sync ]) it.close
+    ∙ both synced (it_succeeded it.close it.closed.1)
+
+has_a_sync : {draft bytes : List ℕ} {calls : List Exchange}
+    → IsFilled draft bytes calls
+    → Holds (any (is_good "fsync") calls)
+has_a_sync it =
+    let good : Holds (is_good "fsync" it.sync) =
+      λ i. is_good "fsync" (record it.sync { request = (it.synced.0).0 i; result = (it.synced.1).1 i }) in
+    let synced : Holds (any (is_good "fsync") ((it.opening ∷ it.written) ++ [ it.sync ])) =
+      any_and_one (is_good "fsync") (it.opening ∷ it.written) it.sync
+      ∙ on_right (any (is_good "fsync") (it.opening ∷ it.written)) good in
+    (λ i. any (is_good "fsync") (sym it.are_all i))
+    ∙ any_and_one (is_good "fsync") ((it.opening ∷ it.written) ++ [ it.sync ]) it.close
+    ∙ on_left (is_good "fsync" it.close) synced
+
+-- The first call's result, if it is a descriptor.
+abbrev number : List Exchange → ℕ
+number [] = 0
+number (call ∷ _) = elim call.result [ pos descriptor ↦ descriptor | _ ↦ 0 ]
+
+-- The calls between the opening and the sync.
+abbrev between : List Exchange → List Exchange
+between calls = but_first (front (front calls))
+
+sent_by : {draft bytes : List ℕ} {calls : List Exchange}
+    → IsFilled draft bytes calls
+    → bytes_out (number calls) (between calls) ≡ bytes
+sent_by {calls} it =
+    let numbered : number calls ≡ it.descriptor =
+      (λ i. number (sym it.are_all i))
+      ∙ λ i. number [ record it.opening { result = it.is_new.1 i } ] in
+    let written : between calls ≡ it.written =
+      (λ i. between (sym it.are_all i))
+      ∙ (λ i. but_first (front (is_front ((it.opening ∷ it.written) ++ [ it.sync ]) it.close i)))
+      ∙ λ i. but_first (is_front (it.opening ∷ it.written) it.sync i) in
+    (λ i. bytes_out (numbered i) (written i)) ∙ it.sent
+
+abbrev gave_none : Exchange → Bool
+gave_none call = elim call.result as (λ _. Bool) [ pos count ↦ eqb count 0 | _ ↦ false ]
+
+ended : {input : List Exchange} → IsAtEnd input → Holds (gave_none (last_or a_start input))
+ended it =
+    (λ i. gave_none (last_or a_start (sym it.are_all i)))
+    ∙ (λ i. gave_none (is_last a_start it.last (a_start ∷ it.before) i))
+    ∙ λ i. gave_none (record it.last { result = it.gave_nothing i })
+
+-- ---- The command line. "put", "d" and "out" are the arguments of all the runs but those that it must refuse.
+
+abbrev put_ : List ℕ
+put_ = [ 112, 117, 116 ]
+
+abbrev command : List (List ℕ)
+command = [ put_, [ 100 ], [ 111, 117, 116 ] ]
+
+abbrev its_names : Names
+its_names = record { directory = [ 100 ]; name = [ 111, 117, 116 ] }
+
+-- DIR first and then NAME.
+finds_its_names : names_in command ≡ Some its_names
+finds_its_names = refl
+
+abbrev IsTaken : (name : List ℕ) → Type 0
+IsTaken name = names_in [ put_, [ 100 ], name ] ≡ Some (named [ 100 ] name)
+
+-- "...", ".a", "-f", "a b", and a byte that is no UTF-8
+takes_odd_names :
+    IsTaken [ 46, 46, 46 ] × IsTaken [ 46, 97 ] × IsTaken [ 45, 102 ] × IsTaken [ 97, 32, 98 ] × IsTaken [ 255 ]
+takes_odd_names = (refl, refl, refl, refl, refl)
+
+abbrev IsRefused : (arguments : List (List ℕ)) → Type 0
+IsRefused arguments = names_in arguments ≡ None
+
+-- Too few arguments or too many, and an empty DIR.
+refuses_other_counts :
+    IsRefused [] × IsRefused [ put_ ] × IsRefused [ put_, [ 100 ] ]
+    × IsRefused [ put_, [ 100 ], [ 97 ], [ 97 ] ]
+    × IsRefused [ put_, [], [ 97 ] ]
+refuses_other_counts = (refl, refl, refl, refl, refl)
+
+-- An empty NAME, ".", "..", "/", "a/b", "a/", and "a" with a zero byte
+refuses_bad_names :
+    IsRefused [ put_, [ 100 ], [] ] × IsRefused [ put_, [ 100 ], [ 46 ] ]
+    × IsRefused [ put_, [ 100 ], [ 46, 46 ] ]
+    × IsRefused [ put_, [ 100 ], [ 47 ] ]
+    × IsRefused [ put_, [ 100 ], [ 97, 47, 98 ] ]
+    × IsRefused [ put_, [ 100 ], [ 97, 47 ] ]
+    × IsRefused [ put_, [ 100 ], [ 97, 0 ] ]
+refuses_bad_names = (refl, refl, refl, refl, refl, refl, refl)
+
+abbrev name_or : (other : List ℕ) → Option Names → List ℕ
+name_or _ (Some names) = names.name
+name_or other None = other
+
+good_if_found : (directory name : List ℕ) (names : Names) (some_ good : Bool)
+    → is_name name ≡ good
+    → cond (some_ && good) (Some (named directory name)) None ≡ Some names
+    → Holds (is_name names.name)
+good_if_found _ _ _ true true is_good same = ap is_name (sym (ap (name_or []) same)) ∙ is_good
+good_if_found _ _ _ true false _ wrong = absurd (cc only wrong)
+good_if_found _ _ _ false _ _ wrong = absurd (cc only wrong)
+
+-- So a constructor of `IsExpected` needn't say again that NAME has no slash.
+only_good_names : (arguments : List (List ℕ)) (names : Names)
+    → names_in arguments ≡ Some names
+    → Holds (is_name names.name)
+only_good_names [] _ e = absurd (cc only e)
+only_good_names (_ ∷ []) _ e = absurd (cc only e)
+only_good_names (_ ∷ _ ∷ []) _ e = absurd (cc only e)
+only_good_names (_ ∷ directory ∷ name ∷ []) names e =
+    good_if_found directory name names (not (eqb (length directory) 0)) (is_name name) refl e
+only_good_names (_ ∷ _ ∷ _ ∷ _ ∷ _) _ e = absurd (cc only e)
+
+has_no_slash : (arguments : List (List ℕ)) (names : Names)
+    → names_in arguments ≡ Some names
+    → Holds (lacks 47 names.name)
+has_no_slash arguments names e =
+    (halves (lacks 47 names.name) (lacks 0 names.name && not (is_dots names.name))
+      (only_good_names arguments names e)).0
+
+-- ---- What the claim asks before a call, whatever session that has
+
+not_a : (name : String) {asked : SystemRequest} (call : Exchange)
+    → asked ≡ call.request
+    → is_named name asked.name ≡ false
+    → ¬ (Holds (is_call name call))
+not_a name call is differs yes_ =
+    let wrong : false ≡ true = sym differs ∙ (λ i. is_named name (is i).name) ∙ yes_ in cc only wrong
+
+record IsReady (earlier : Log) (session : ℕ) (call : Exchange) : Type 0 where
+  draft : List ℕ
+  is_fifth : Holds (eqb 5 session)
+  is_rename : IsRename (draft ++ [ 0 ]) (target_of its_names ++ [ 0 ]) call
+  at_end : IsAtEnd (history 2 earlier)
+  filled : IsFilled draft (bytes_in 0 (history 2 earlier)) (history 3 earlier)
+  opened : WasOpened [ 100 ] (history 4 earlier)
+  is_first : history 5 earlier ≡ []
+
+before_a_rename : (earlier : Log) (session : ℕ) (call : Exchange)
+    → IsExpected its_names earlier call session
+    → Holds (is_call "renameat2" call)
+    → IsReady earlier session call
+before_a_rename _ _ _ (renames draft is at_end filled opened is_first) _ = record {
+  draft = draft;
+  is_fifth = refl;
+  is_rename = is;
+  at_end = at_end;
+  filled = filled;
+  opened = opened;
+  is_first = is_first;
+}
+before_a_rename _ _ call (asks (_, is)) yes_ = absurd (not_a "renameat2" call is refl yes_)
+before_a_rename _ _ call (begins is) yes_ =
+    absurd (not_a "renameat2" call (ap (λ (it : Exchange). it.request) is) refl yes_)
+before_a_rename _ _ call (reads (_, is)) yes_ = absurd (not_a "renameat2" call is.request refl yes_)
+before_a_rename _ _ call (creates _ _ is _) yes_ = absurd (not_a "renameat2" call is refl yes_)
+before_a_rename _ _ call (writes _ (_, is)) yes_ = absurd (not_a "renameat2" call is.request refl yes_)
+before_a_rename _ _ call (syncs _ is) yes_ = absurd (not_a "renameat2" call (sym is.0) refl yes_)
+before_a_rename _ _ call (opens_directory is) yes_ = absurd (not_a "renameat2" call is refl yes_)
+before_a_rename _ _ call (syncs_directory _ _ is _ _) yes_ =
+    absurd (not_a "renameat2" call (sym is.0) refl yes_)
+before_a_rename _ _ call (removes_instead _ is _ _) yes_ = absurd (not_a "renameat2" call is refl yes_)
+before_a_rename _ _ call (removes_after _ is _ _ _) yes_ = absurd (not_a "renameat2" call is refl yes_)
+before_a_rename _ _ call (closes _ _ is) yes_ = absurd (not_a "renameat2" call is refl yes_)
+
+record MayRemove (earlier : Log) (call : Exchange) : Type 0 where
+  draft : List ℕ
+  is_removal : IsRemoval (draft ++ [ 0 ]) call
+  created : WasCreated draft (history 3 earlier)
+  not_renamed : (history 5 earlier ≡ []) ⊎ TriedToRename its_names draft Failed (history 5 earlier)
+
+before_a_removal : (earlier : Log) (session : ℕ) (call : Exchange)
+    → IsExpected its_names earlier call session
+    → Holds (is_call "unlinkat" call)
+    → MayRemove earlier call
+before_a_removal _ _ _ (removes_instead draft is created untried) _ =
+    record { draft = draft; is_removal = is; created = created; not_renamed = inl untried }
+before_a_removal _ _ _ (removes_after draft is created tried _) _ =
+    record { draft = draft; is_removal = is; created = created; not_renamed = inr tried }
+before_a_removal _ _ call (asks (_, is)) yes_ = absurd (not_a "unlinkat" call is refl yes_)
+before_a_removal _ _ call (begins is) yes_ =
+    absurd (not_a "unlinkat" call (ap (λ (it : Exchange). it.request) is) refl yes_)
+before_a_removal _ _ call (reads (_, is)) yes_ = absurd (not_a "unlinkat" call is.request refl yes_)
+before_a_removal _ _ call (creates _ _ is _) yes_ = absurd (not_a "unlinkat" call is refl yes_)
+before_a_removal _ _ call (writes _ (_, is)) yes_ = absurd (not_a "unlinkat" call is.request refl yes_)
+before_a_removal _ _ call (syncs _ is) yes_ = absurd (not_a "unlinkat" call (sym is.0) refl yes_)
+before_a_removal _ _ call (opens_directory is) yes_ = absurd (not_a "unlinkat" call is refl yes_)
+before_a_removal _ _ call (renames _ is _ _ _ _) yes_ = absurd (not_a "unlinkat" call is refl yes_)
+before_a_removal _ _ call (syncs_directory _ _ is _ _) yes_ =
+    absurd (not_a "unlinkat" call (sym is.0) refl yes_)
+before_a_removal _ _ call (closes _ _ is) yes_ = absurd (not_a "unlinkat" call is refl yes_)
+
+abbrev MayCreate : Exchange → Type 0
+MayCreate call = (draft : List ℕ) × IsDraftOf (target_of its_names) draft × IsNewFile draft call
+
+its_name : (call : Exchange) → Holds (is_creation call) → Holds (is_call "openat" call)
+its_name call passes =
+    (halves (is_call "openat" call)
+      (eqb (get_or call.request.arguments 1 0) 0x801c1 && succeeded call) passes).0
+
+its_flags : (call : Exchange)
+    → Holds (is_creation call)
+    → Holds (eqb (get_or call.request.arguments 1 0) 0x801c1)
+its_flags call passes =
+    let (_, rest) =
+      halves (is_call "openat" call)
+        (eqb (get_or call.request.arguments 1 0) 0x801c1 && succeeded call) passes in
+    (halves (eqb (get_or call.request.arguments 1 0) 0x801c1) (succeeded call) rest).0
+
+before_a_creation : (earlier : Log) (session : ℕ) (call : Exchange)
+    → IsExpected its_names earlier call session
+    → Holds (is_creation call)
+    → MayCreate call
+before_a_creation _ _ _ (creates draft is_draft is _) _ = (draft, is_draft, is)
+before_a_creation _ _ call (opens_directory is) passes =
+    let wrong : false ≡ true =
+      (λ i. eqb (get_or (is i).arguments 1 0) 0x801c1) ∙ its_flags call passes in
+    absurd (cc only wrong)
+before_a_creation _ _ call (asks (_, is)) passes =
+    absurd (not_a "openat" call is refl (its_name call passes))
+before_a_creation _ _ call (begins is) passes =
+    absurd (not_a "openat" call (ap (λ (it : Exchange). it.request) is) refl (its_name call passes))
+before_a_creation _ _ call (reads (_, is)) passes =
+    absurd (not_a "openat" call is.request refl (its_name call passes))
+before_a_creation _ _ call (writes _ (_, is)) passes =
+    absurd (not_a "openat" call is.request refl (its_name call passes))
+before_a_creation _ _ call (syncs _ is) passes =
+    absurd (not_a "openat" call (sym is.0) refl (its_name call passes))
+before_a_creation _ _ call (renames _ is _ _ _ _) passes =
+    absurd (not_a "openat" call is refl (its_name call passes))
+before_a_creation _ _ call (syncs_directory _ _ is _ _) passes =
+    absurd (not_a "openat" call (sym is.0) refl (its_name call passes))
+before_a_creation _ _ call (removes_instead _ is _ _) passes =
+    absurd (not_a "openat" call is refl (its_name call passes))
+before_a_creation _ _ call (removes_after _ is _ _ _) passes =
+    absurd (not_a "openat" call is refl (its_name call passes))
+before_a_creation _ _ call (closes _ _ is) passes =
+    absurd (not_a "openat" call is refl (its_name call passes))
+
+before_a_directory_sync : (earlier : Log) (session : ℕ) (call : Exchange)
+    → IsExpected its_names earlier call session
+    → Holds (eqb 4 session)
+    → Holds (is_call "fsync" call)
+    → Holds (did (is_good "renameat2") 5 earlier)
+before_a_directory_sync _ _ _ (syncs_directory _ _ _ _ (call, alone, is, went)) _ _ =
+    (λ i. any (is_good "renameat2") (sym alone i))
+    ∙ λ i. any (is_good "renameat2") [ record call { request = sym is i; result = went.1 i } ]
+before_a_directory_sync _ _ call (opens_directory is) _ yes_ = absurd (not_a "fsync" call is refl yes_)
+before_a_directory_sync _ _ call (closes _ _ is) _ yes_ = absurd (not_a "fsync" call is refl yes_)
+before_a_directory_sync _ _ _ (asks _) other _ = absurd (cc only other)
+before_a_directory_sync _ _ _ (begins _) other _ = absurd (cc only other)
+before_a_directory_sync _ _ _ (reads _) other _ = absurd (cc only other)
+before_a_directory_sync _ _ _ (creates _ _ _ _) other _ = absurd (cc only other)
+before_a_directory_sync _ _ _ (writes _ _) other _ = absurd (cc only other)
+before_a_directory_sync _ _ _ (syncs _ _) other _ = absurd (cc only other)
+before_a_directory_sync _ _ _ (renames _ _ _ _ _ _) other _ = absurd (cc only other)
+before_a_directory_sync _ _ _ (removes_instead _ _ _ _) other _ = absurd (cc only other)
+before_a_directory_sync _ _ _ (removes_after _ _ _ _ _) other _ = absurd (cc only other)
+
+-- ---- What each status asks, if the command line has names
+
+zero_asks : (log : Log)
+    → Exits (Some its_names) 0 log
+    → Holds (did (is_good "renameat2") 5 log) × Holds (did (is_good "fsync") 4 log)
+zero_asks _ (inl (_, renamed, synced)) = (renamed, synced)
+zero_asks _ (inr (inl (is, _, _))) = absurd (omega only is)
+zero_asks _ (inr (inr (is, _, _))) = absurd (omega only is)
+
+three_asks : (log : Log)
+    → Exits (Some its_names) 3 log
+    → Holds (did (is_good "renameat2") 5 log) × (did (is_good "fsync") 4 log ≡ false)
+three_asks _ (inl (is, _, _)) = absurd (omega only is)
+three_asks _ (inr (inl (_, renamed, unsynced))) = (renamed, unsynced)
+three_asks _ (inr (inr (is, _, _))) = absurd (omega only is)
+
+one_asks : (log : Log)
+    → Exits (Some its_names) 1 log
+    → (did (is_good "renameat2") 5 log ≡ false)
+      × ((did is_creation 3 log ≡ false)
+        ⊎ (Holds (did (is_call "unlinkat") 5 log) ⊎ Holds (did (is_call "unlinkat") 6 log)))
+one_asks _ (inl (is, _, _)) = absurd (omega only is)
+one_asks _ (inr (inl (is, _, _))) = absurd (omega only is)
+one_asks _ (inr (inr (_, not_renamed, draft))) = (not_renamed, draft)
+
+-- ---- The calls. The input is descriptor 0, the draft 3 and the directory 4.
+
+abbrev made : String → (arguments : List ℕ) (sent received : List (List ℕ)) → ℤ → Exchange
+made name arguments sent received result = record {
+  request = record { name = name; arguments = arguments; sent = sent };
+  received = received;
+  result = result;
+}
+
+-- "0123456789abcdef"
+abbrev sixteen : List ℕ
+sixteen = [ 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102 ]
+
+-- "d/out" and "d/out.0123456789abcdef"
+abbrev out : List ℕ
+out = [ 100, 47, 111, 117, 116 ]
+
+abbrev new_out : List ℕ
+new_out = [
+  100, 47, 111, 117, 116, 46, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102,
+]
+
+abbrev ask : ℤ → Exchange
+ask = made "getrandom" [ 16, 0 ] [] [ [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 ] ]
+
+abbrev read_ : (bytes : List ℕ) → Exchange
+read_ bytes = made "read" [ 0, 4096 ] [] [ bytes ] (pos (length bytes))
+
+abbrev create : (path : List ℕ) → ℤ → Exchange
+create path = made "openat" [ 0xffffff9c, 0x801c1, 0x1b6 ] [ path ++ [ 0 ] ] []
+
+abbrev open_d : ℤ → Exchange
+open_d = made "openat" [ 0xffffff9c, 0x80100, 0 ] [ [ 100, 0 ] ] []
+
+abbrev write_ : (count : ℕ) → Exchange
+write_ count = made "write" [ 3, 2 ] [ [ 7, 8 ] ] [] (pos count)
+
+abbrev fsync : (descriptor : ℕ) → ℤ → Exchange
+fsync descriptor = made "fsync" [ descriptor ] [] []
+
+abbrev close_ : (descriptor : ℕ) → Exchange
+close_ descriptor = made "close" [ descriptor ] [] [] (pos 0)
+
+abbrev move_ : (from to : List ℕ) → ℤ → Exchange
+move_ from to = made "renameat2" [ 0xffffff9c, 0xffffff9c, 0 ] [ from ++ [ 0 ], to ++ [ 0 ] ] []
+
+abbrev rename : ℤ → Exchange
+rename = move_ new_out out
+
+abbrev unlink_ : (path : List ℕ) → ℤ → Exchange
+unlink_ path = made "unlinkat" [ 0xffffff9c, 0 ] [ path ++ [ 0 ] ] []
+
+abbrev unlink : ℤ → Exchange
+unlink = unlink_ new_out
+
+-- "usage: put DIR NAME" and a newline
+abbrev usage : List ℕ
+usage = [ 117, 115, 97, 103, 101, 58, 32, 112, 117, 116, 32, 68, 73, 82, 32, 78, 65, 77, 69, 10 ]
+
+abbrev tell : ℤ → Exchange
+tell = made "write" [ 2, 20 ] [ usage ] []
+
+abbrev eio : ℤ
+eio = negsuc 4
+
+abbrev ebadf : ℤ
+ebadf = negsuc 8
+
+abbrev eexist : ℤ
+eexist = negsuc 16
+
+abbrev eisdir : ℤ
+eisdir = negsuc 20
+
+abbrev enosys : ℤ
+enosys = negsuc 37
+
+abbrev log_from : Log → List (ℕ × Exchange) → Log
+log_from so_far [] = so_far
+log_from so_far (first ∷ rest) = log_from (then_call so_far first.0 first.1) rest
+
+abbrev log_of : List (ℕ × Exchange) → Log
+log_of = log_from no_calls
+
+-- It has its random bytes, and it has read `[ 7, 8 ]` and then the end.
+abbrev has_read : List (ℕ × Exchange)
+has_read = [ (0, ask (pos 16)), (2, a_start), (2, read_ [ 7, 8 ]), (2, read_ []) ]
+
+abbrev has_begun : List (ℕ × Exchange)
+has_begun = has_read ++ [ (3, create new_out (pos 3)), (4, open_d (pos 4)) ]
+
+abbrev has_written : List (ℕ × Exchange)
+has_written = [ (3, write_ 2), (3, fsync 3 (pos 0)), (3, close_ 3) ]
+
+-- All of a good run's calls before the rename, as a verdict has them.
+abbrev before_it : List Exchange
+before_it = [
+  ask (pos 16), read_ [ 7, 8 ], read_ [], create new_out (pos 3), open_d (pos 4), write_ 2,
+  fsync 3 (pos 0), close_ 3,
+]
+
+-- ---- Refused after some calls, in any session
+
+abbrev Refuses : List (ℕ × Exchange) → Exchange → Type 0
+Refuses calls call = (session : ℕ) → ¬ (AllExpected its_names (then_call (log_of calls) session call))
+
+never_syncs : Refuses (has_begun ++ [ (3, write_ 2), (3, close_ 3) ]) (rename (pos 0))
+never_syncs session (_, last) =
+    let wrong : false ≡ true = has_a_sync (before_a_rename _ session _ last refl).filled in
+    cc only wrong
+
+ignores_a_failed_sync :
+    Refuses (has_begun ++ [ (3, write_ 2), (3, fsync 3 eio), (3, close_ 3) ]) (rename (pos 0))
+ignores_a_failed_sync session (_, last) =
+    let wrong : false ≡ true = has_a_sync (before_a_rename _ session _ last refl).filled in
+    cc only wrong
+
+-- Linux may drop the bytes and report that only once, so the second sync says nothing.
+tries_the_sync_again :
+    Refuses (has_begun ++ [ (3, write_ 2), (3, fsync 3 eio), (3, fsync 3 (pos 0)), (3, close_ 3) ])
+      (rename (pos 0))
+tries_the_sync_again session (_, last) =
+    let wrong : false ≡ true = all_succeeded (before_a_rename _ session _ last refl).filled in
+    cc only wrong
+
+ignores_a_short_write :
+    Refuses (has_begun ++ [ (3, write_ 1), (3, fsync 3 (pos 0)), (3, close_ 3) ]) (rename (pos 0))
+ignores_a_short_write session (_, last) =
+    let wrong : 1 ≡ 2 = ap length (sent_by (before_a_rename _ session _ last refl).filled) in
+    omega only wrong
+
+stops_before_the_end :
+    Refuses
+      ([
+        (2, a_start), (2, read_ [ 7, 8 ]), (3, create new_out (pos 3)), (4, open_d (pos 4)),
+      ] ++ has_written)
+      (rename (pos 0))
+stops_before_the_end session (_, last) =
+    let wrong : false ≡ true = ended (before_a_rename _ session _ last refl).at_end in cc only wrong
+
+opens_no_directory :
+    Refuses (has_read ++ [ (3, create new_out (pos 3)) ] ++ has_written) (rename (pos 0))
+opens_no_directory session (_, last) = (before_a_rename _ session _ last refl).opened
+
+cannot_open_the_directory :
+    Refuses (has_read ++ [ (3, create new_out (pos 3)), (4, open_d eio) ] ++ has_written)
+      (rename (pos 0))
+cannot_open_the_directory session (_, last) =
+    let wrong : false ≡ true =
+      it_succeeded (open_d eio) (before_a_rename _ session _ last refl).opened.1 in
+    cc only wrong
+
+renames_twice : Refuses (has_begun ++ has_written ++ [ (5, rename (pos 0)) ]) (rename (pos 0))
+renames_twice session (_, last) =
+    let wrong : 1 ≡ 0 = ap length (before_a_rename _ session _ last refl).is_first in omega only wrong
+
+removes_nothing_of_its_own : Refuses has_read (unlink (pos 0))
+removes_nothing_of_its_own session (_, last) = (before_a_removal _ session _ last refl).created
+
+removes_a_draft_of_others : Refuses (has_read ++ [ (3, create new_out eexist) ]) (unlink (pos 0))
+removes_a_draft_of_others session (_, last) =
+    let wrong : false ≡ true =
+      it_succeeded (create new_out eexist) (before_a_removal _ session _ last refl).created.1 in
+    cc only wrong
+
+-- "d/out.0123456789abcdee", which another run may have left. This one's ends in "f".
+removes_another_draft :
+    Refuses has_begun
+      (unlink_
+        [ 100, 47, 111, 117, 116, 46, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 101 ]
+        (pos 0))
+removes_another_draft session (_, last) =
+    let may = before_a_removal _ session _ last refl in
+    let its_own : get_or (may.draft ++ [ 0 ]) 21 0 ≡ 102 =
+      λ i. get_or (get_or (may.created.0 i).sent 0 []) 21 0 in
+    let the_other : get_or (may.draft ++ [ 0 ]) 21 0 ≡ 101 =
+      λ i. get_or (get_or (may.is_removal i).sent 0 []) 21 0 in
+    let wrong : 102 ≡ 101 = sym its_own ∙ the_other in
+    omega only wrong
+
+did_not_fail : {draft : List ℕ}
+    → ¬ (([ rename (pos 0) ] ≡ []) ⊎ TriedToRename its_names draft Failed [ rename (pos 0) ])
+did_not_fail (inl empty) = let wrong : 1 ≡ 0 = ap length empty in omega only wrong
+did_not_fail (inr (call, alone, _, (_, failed))) =
+    let wrong : false ≡ true =
+      (λ i. any succeeded [ record call { result = sym failed i } ]) ∙ ap (any succeeded) alone in
+    cc only wrong
+
+removes_after_the_rename :
+    Refuses (has_begun ++ has_written ++ [ (5, rename (pos 0)) ]) (unlink (pos 0))
+removes_after_the_rename session (_, last) =
+    did_not_fail (before_a_removal _ session _ last refl).not_renamed
+
+was_no_rename : {draft : List ℕ}
+    → ¬ (([ unlink eio ] ≡ []) ⊎ TriedToRename its_names draft Failed [ unlink eio ])
+was_no_rename (inl empty) = let wrong : 1 ≡ 0 = ap length empty in omega only wrong
+was_no_rename (inr (call, alone, is, _)) =
+    let wrong : true ≡ false =
+      (λ i. any (is_call "renameat2") [ record call { request = is i } ])
+      ∙ ap (any (is_call "renameat2")) alone in
+    cc only wrong
+
+-- By then someone else may have made a file there.
+removes_twice : Refuses (has_begun ++ [ (5, unlink eio) ]) (unlink (pos 0))
+removes_twice session (_, last) = was_no_rename (before_a_removal _ session _ last refl).not_renamed
+
+-- ---- Refused after any calls, since the path is wrong
+
+abbrev Never : Exchange → Type 0
+Never call = (earlier : Log) (session : ℕ) → ¬ (IsExpected its_names earlier call session)
+
+-- A rename's second path is "d/out", whatever came before.
+renames_to_it : (earlier : Log) (session : ℕ) (call : Exchange)
+    → IsExpected its_names earlier call session
+    → Holds (is_call "renameat2" call)
+    → get_or call.request.sent 1 [] ≡ out ++ [ 0 ]
+renames_to_it earlier session call expected yes_ i =
+    get_or (sym (before_a_rename earlier session call expected yes_).is_rename i).sent 1 []
+
+-- "out/d.0123456789abcdef" to "out/d": DIR and NAME have changed places.
+swaps_its_arguments :
+    Never (move_ ([ 111, 117, 116, 47, 100, 46 ] ++ sixteen) [ 111, 117, 116, 47, 100 ] (pos 0))
+swaps_its_arguments earlier session expected =
+    let wrong : 111 ≡ 100 = λ i. get_or (renames_to_it earlier session _ expected refl i) 0 0 in
+    omega only wrong
+
+-- "./out", which is where the version with fixed names put it.
+ignores_its_arguments : Never (move_ new_out [ 46, 47, 111, 117, 116 ] (pos 0))
+ignores_its_arguments earlier session expected =
+    let wrong : 46 ≡ 100 = λ i. get_or (renames_to_it earlier session _ expected refl i) 0 0 in
+    omega only wrong
+
+-- "out/d.0123456789abcdef" again, now for the draft.
+swaps_the_drafts_path : Never (create ([ 111, 117, 116, 47, 100, 46 ] ++ sixteen) (pos 3))
+swaps_the_drafts_path earlier session expected =
+    let (_, (_, starts, _, _), is) = before_a_creation earlier session _ expected refl in
+    let wrong : 100 ≡ 111 =
+      (λ i. get_or (starts i ++ [ 0 ]) 0 0) ∙ λ i. get_or (get_or (is i).sent 0 []) 0 0 in
+    omega only wrong
+
+-- "/tmp/out.0123456789abcdef". That may be another file system, and then the rename always fails.
+creates_elsewhere :
+    Never (create ([ 47, 116, 109, 112, 47, 111, 117, 116, 46 ] ++ sixteen) (pos 3))
+creates_elsewhere earlier session expected =
+    let (_, (_, starts, _, _), is) = before_a_creation earlier session _ expected refl in
+    let wrong : 100 ≡ 47 =
+      (λ i. get_or (starts i ++ [ 0 ]) 0 0) ∙ λ i. get_or (get_or (is i).sent 0 []) 0 0 in
+    omega only wrong
+
+has_a_slash : (digits : List ℕ)
+    → Holds (all is_digit digits)
+    → ¬ (get_or (((out ++ [ 46 ]) ++ digits) ++ [ 0 ]) 6 0 ≡ 47)
+has_a_slash [] _ is_slash = omega only is_slash
+has_a_slash (byte ∷ rest) are_digits is_slash =
+    let (first, _) = halves (is_digit byte) (all is_digit rest) are_digits in
+    let wrong : false ≡ true = (λ i. is_digit (sym is_slash i)) ∙ first in cc only wrong
+
+-- "d/out./123456789abcdef". It begins like a draft, but it is in another directory.
+creates_below :
+    Never
+      (create
+        [ 100, 47, 111, 117, 116, 46, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102 ]
+        (pos 3))
+creates_below earlier session expected =
+    let (_, (digits, starts, _, are_digits), is) = before_a_creation earlier session _ expected refl in
+    has_a_slash digits are_digits
+      ((λ i. get_or (starts i ++ [ 0 ]) 6 0) ∙ λ i. get_or (get_or (is i).sent 0 []) 6 0)
+
+-- "d/out.new". A name that every run uses could be there already.
+uses_a_fixed_name : Never (create [ 100, 47, 111, 117, 116, 46, 110, 101, 119 ] (pos 3))
+uses_a_fixed_name earlier session expected =
+    let (_, (digits, starts, as_many, _), is) = before_a_creation earlier session _ expected refl in
+    let size : length (digits ++ [ 0 ]) ≡ 4 =
+      (λ i. length (drop 6 (starts i ++ [ 0 ]))) ∙ λ i. length (drop 6 (get_or (is i).sent 0 [])) in
+    omega only (size, length-append digits [ 0 ], as_many)
+
+-- ---- Accepted, in the words of a verdict
+
+abbrev Accepts : (arguments : List (List ℕ)) (status : ℕ) → List Exchange → Type 0
+Accepts arguments =
+    EndsInSessions (Kept (Allowed (names_in arguments))) (Exits (names_in arguments))
+
+abbrev is_misused : Stage → Bool
+is_misused misused = true
+is_misused _ = false
+
+abbrev IsFine : (session : ℕ) → Log → Type 0
+IsFine session log = Holds (not (is_misused (stage_in session (history session log))))
+
+abbrev AreFine : Log → Type 0
+AreFine log =
+    IsFine 0 log × IsFine 1 log × IsFine 2 log × IsFine 3 log × IsFine 4 log × IsFine 5 log
+    × IsFine 6 log
+
+abbrev has_seven : Log → Bool
+has_seven no_calls = true
+has_seven (then_call earlier own _) = has_seven earlier && ltb own 7
+
+no_others : (log : Log)
+    → Holds (has_seven log)
+    → (session : ℕ)
+    → ltb session 7 ≡ false
+    → history session log ≡ []
+no_others no_calls _ _ _ = refl
+no_others (then_call earlier own call) seven session other =
+    let (before, last) = halves (has_seven earlier) (ltb own 7) seven in
+    let differs : eqb session own ≡ false = grind only (last, other) in
+    ap (λ b. cond b (history session earlier ++ [ call ]) (history session earlier)) differs
+    ∙ no_others earlier before session other
+
+by_session : (P : ℕ → Type 0) → P 0 → P 1 → P 2 → P 3 → P 4 → P 5 → P 6
+    → ((session : ℕ) → ltb session 7 ≡ false → P session)
+    → (session : ℕ)
+    → P session
+by_session _ it _ _ _ _ _ _ _ zero = it
+by_session _ _ it _ _ _ _ _ _ (suc zero) = it
+by_session _ _ _ it _ _ _ _ _ (suc (suc zero)) = it
+by_session _ _ _ _ it _ _ _ _ (suc (suc (suc zero))) = it
+by_session _ _ _ _ _ it _ _ _ (suc (suc (suc (suc zero)))) = it
+by_session _ _ _ _ _ _ it _ _ (suc (suc (suc (suc (suc zero))))) = it
+by_session _ _ _ _ _ _ _ it _ (suc (suc (suc (suc (suc (suc zero)))))) = it
+by_session _ _ _ _ _ _ _ _ more (suc (suc (suc (suc (suc (suc (suc n))))))) =
+    more (suc (suc (suc (suc (suc (suc (suc n))))))) grind
+
+never_begun : (session : ℕ) → ¬ (first_stage session ≡ misused)
+never_begun zero e = cc only e
+never_begun (suc _) e = cc only e
+
+are_files : (log : Log) → Holds (has_seven log) → AreFine log → AreFiles log
+are_files log seven (zeroth, first, second, third, fourth, fifth, sixth) =
+    by_session (λ session. ¬ (stage_in session (history session log) ≡ misused))
+      (λ e. clash zeroth (ap is_misused e)) (λ e. clash first (ap is_misused e))
+      (λ e. clash second (ap is_misused e)) (λ e. clash third (ap is_misused e))
+      (λ e. clash fourth (ap is_misused e)) (λ e. clash fifth (ap is_misused e))
+      (λ e. clash sixth (ap is_misused e))
+      λ session other e.
+        never_begun session (ap (stage_in session) (sym (no_others log seven session other)) ∙ e)
+
+were_files : (earlier : Log) (own : ℕ) (call : Exchange)
+    → AreFiles (then_call earlier own call)
+    → AreFiles earlier
+were_files earlier own call tidy session wrong = tidy session (stays (eqb session own))
+  where
+    stays : (b : Bool)
+        → stage_in session (cond b (history session earlier ++ [ call ]) (history session earlier)) ≡ misused
+    stays true =
+        stage_after {0} (first_stage session) (history session earlier) [ call ]
+        ∙ ap (λ stage. next_stage stage call) wrong
+    stays false = wrong
+
+-- If the claim holds at the end, then it held after every call.
+held_throughout : (log : Log) (names : Option Names)
+    → WithFiles (Allowed names) log
+    → Throughout (Kept (Allowed names)) log
+held_throughout no_calls _ _ = tt
+held_throughout (then_call earlier own call) (Some names) (tidy, (before, last)) =
+    (held_throughout earlier (Some names) (were_files earlier own call tidy, before),
+      record { at_first = (no_files {0}, tt); keeps = λ _. (tidy, (before, last)) })
+held_throughout (then_call earlier own call) None (tidy, (before, last)) =
+    (held_throughout earlier None (were_files earlier own call tidy, before),
+      record { at_first = (no_files {0}, tt); keeps = λ _. (tidy, (before, last)) })
+
+accepted : (arguments : List (List ℕ)) {status : ℕ} {calls : List Exchange} (log : Log)
+    → Holds (has_seven log)
+    → AreFine log
+    → Allowed (names_in arguments) log
+    → Exits (names_in arguments) status log
+    → all_calls log ≡ calls
+    → Accepts arguments status calls
+accepted arguments log seven fine allowed exits has_all =
+    (log,
+      (held_throughout log (names_in arguments) (are_files log seven fine, allowed), exits),
+      has_all)
+
+fits : 2 ≤ 4096
+fits = omega
+
+fits_too : 0 ≤ 4096
+fits_too = omega
+
+two_bytes : IsRead 0 4096 (read_ [ 7, 8 ])
+two_bytes = record { request = refl; at_most = fits; has_bytes = refl }
+
+no_bytes : IsRead 0 4096 (read_ [])
+no_bytes = record { request = refl; at_most = fits_too; has_bytes = refl }
+
+both_sent : IsWrite 3 [ 7, 8 ] (write_ 2)
+both_sent = let whole : 2 ≤ 2 = omega in record { request = refl; at_most = whole }
+
+is_synced : (descriptor : ℕ) → IsSync descriptor (fsync descriptor (pos 0))
+is_synced _ = (refl, (omega, tt))
+
+is_unsynced : (descriptor : ℕ) → IsSync descriptor (fsync descriptor eio)
+is_unsynced _ = (refl, omega)
+
+input_ended : IsAtEnd [ a_start, read_ [ 7, 8 ], read_ [] ]
+input_ended = record {
+  before = [ read_ [ 7, 8 ] ];
+  last = read_ [];
+  size = 4096;
+  are_all = refl;
+  are_reads = (((4096, two_bytes), (2, refl)), tt);
+  had_room = omega;
+  is_read = no_bytes;
+  gave_nothing = refl;
+}
+
+is_its_draft : IsDraftOf (target_of its_names) new_out
+is_its_draft = (sixteen, refl, refl, refl)
+
+draft_filled :
+    IsFilled new_out [ 7, 8 ] [ create new_out (pos 3), write_ 2, fsync 3 (pos 0), close_ 3 ]
+draft_filled = record {
+  descriptor = 3;
+  opening = create new_out (pos 3);
+  written = [ write_ 2 ];
+  sync = fsync 3 (pos 0);
+  close = close_ 3;
+  are_all = refl;
+  is_new = (refl, refl);
+  are_writes = ((([ 7, 8 ], both_sent), (2, refl)), tt);
+  sent = refl;
+  synced = (is_synced 3, (0, refl));
+  closed = (refl, (0, refl));
+}
+
+read_well : AllExpected its_names (log_of has_read)
+read_well = ((((tt, asks (16, refl)), begins refl), reads (4096, two_bytes)), reads (4096, no_bytes))
+
+begun_well : AllExpected its_names (log_of has_begun)
+begun_well = ((read_well, creates new_out is_its_draft refl input_ended), opens_directory refl)
+
+written_well : AllExpected its_names (log_of (has_begun ++ has_written))
+written_well =
+    (((begun_well, writes 3 ([ 7, 8 ], both_sent)), syncs 3 (is_synced 3)), closes 3 3 refl)
+
+renamed_well : AllExpected its_names (log_of (has_begun ++ has_written ++ [ (5, rename (pos 0)) ]))
+renamed_well = (written_well, renames new_out refl input_ended draft_filled (refl, (4, refl)) refl)
+
+replaces_it : Accepts command 0 (before_it ++ [ rename (pos 0), fsync 4 (pos 0), close_ 4 ])
+replaces_it =
+    accepted command
+      (log_of
+        (has_begun ++ has_written
+          ++ [ (5, rename (pos 0)), (4, fsync 4 (pos 0)), (4, close_ 4) ]))
+      refl (refl, refl, refl, refl, refl, refl, refl)
+      ((renamed_well,
+          syncs_directory new_out 4 (is_synced 4) (open_d (pos 4), refl, refl, refl)
+            (rename (pos 0), refl, refl, (0, refl))),
+        closes 4 4 refl)
+      (inl (refl, refl, refl)) refl
+
+cannot_sync_the_directory :
+    Accepts command 3 (before_it ++ [ rename (pos 0), fsync 4 eio, close_ 4 ])
+cannot_sync_the_directory =
+    accepted command
+      (log_of
+        (has_begun ++ has_written ++ [ (5, rename (pos 0)), (4, fsync 4 eio), (4, close_ 4) ]))
+      refl (refl, refl, refl, refl, refl, refl, refl)
+      ((renamed_well,
+          syncs_directory new_out 4 (is_unsynced 4) (open_d (pos 4), refl, refl, refl)
+            (rename (pos 0), refl, refl, (0, refl))),
+        closes 4 4 refl)
+      (inr (inl (refl, refl, refl))) refl
+
+cannot_sync_the_draft :
+    Accepts command 1
+      [
+        ask (pos 16), read_ [ 7, 8 ], read_ [], create new_out (pos 3), open_d (pos 4), write_ 2,
+        fsync 3 eio, close_ 3, close_ 4, unlink (pos 0),
+      ]
+cannot_sync_the_draft =
+    accepted command
+      (log_of
+        (has_begun
+          ++ [
+            (3, write_ 2), (3, fsync 3 eio), (3, close_ 3), (4, close_ 4), (5, unlink (pos 0)),
+          ]))
+      refl (refl, refl, refl, refl, refl, refl, refl)
+      ((((((begun_well, writes 3 ([ 7, 8 ], both_sent)), syncs 3 (is_unsynced 3)), closes 3 3 refl),
+          closes 4 4 refl),
+        removes_instead new_out refl (refl, (3, refl)) refl))
+      (inr (inr (refl, refl, inr (inl refl)))) refl
+
+-- The removal fails too, and the status is the same.
+cannot_rename_or_remove :
+    Accepts command 1 (before_it ++ [ rename eisdir, close_ 4, unlink eio ])
+cannot_rename_or_remove =
+    accepted command
+      (log_of
+        (has_begun ++ has_written ++ [ (5, rename eisdir), (4, close_ 4), (6, unlink eio) ]))
+      refl (refl, refl, refl, refl, refl, refl, refl)
+      (((written_well, renames new_out refl input_ended draft_filled (refl, (4, refl)) refl),
+          closes 4 4 refl),
+        removes_after new_out refl (refl, (3, refl)) (rename eisdir, refl, refl, (20, refl)) refl)
+      (inr (inr (refl, refl, inr (inr refl)))) refl
+
+finds_a_draft :
+    Accepts command 1 [ ask (pos 16), read_ [ 7, 8 ], read_ [], create new_out eexist ]
+finds_a_draft =
+    accepted command (log_of (has_read ++ [ (3, create new_out eexist) ])) refl
+      (refl, refl, refl, refl, refl, refl, refl)
+      (read_well, creates new_out is_its_draft refl input_ended)
+      (inr (inr (refl, refl, inl refl))) refl
+
+-- It has no name for a draft then, so it doesn't read its input either.
+gets_no_random_bytes : Accepts command 1 [ ask enosys ]
+gets_no_random_bytes =
+    accepted command (log_of [ (0, ask enosys) ]) refl (refl, refl, refl, refl, refl, refl, refl)
+      (tt, asks (16, refl)) (inr (inr (refl, refl, inl refl))) refl
+
+-- `put d a/b`
+abbrev with_a_slash : List (List ℕ)
+with_a_slash = [ put_, [ 100 ], [ 97, 47, 98 ] ]
+
+tells_how_to_call_it : Accepts with_a_slash 2 [ tell (pos 20) ]
+tells_how_to_call_it =
+    accepted with_a_slash (log_of [ (0, tell (pos 20)) ]) refl
+      (refl, refl, refl, refl, refl, refl, refl) (tt, (usage, refl)) refl refl
+
+-- Standard error may be closed. The status is the same.
+cannot_tell : Accepts [ put_ ] 2 [ tell ebadf ]
+cannot_tell =
+    accepted [ put_ ] (log_of [ (0, tell ebadf) ]) refl (refl, refl, refl, refl, refl, refl, refl)
+      (tt, (usage, refl)) refl refl
+
+-- ---- From sessions to the calls themselves
+
+has_a_name : (wanted name : String)
+    → is_named wanted "" ≡ false
+    → Holds (is_named wanted name)
+    → is_named "" name ≡ false
+has_a_name _ (Text.◌∷◌ first rest) _ _ =
+    ap {B = Bool} (λ order. elim order [ Ordering.eq ↦ true | _ ↦ false ])
+      (Text.compare.nil-cons first rest)
+has_a_name _ _ other is = let wrong = sym other ∙ is in absurd (cc only wrong)
+
+no_start : (name : String)
+    → is_named name "" ≡ false
+    → (call : Exchange)
+    → Holds (is_good name call)
+    → is_start call ≡ false
+no_start name other call passes =
+    let size = length call.request.arguments + length call.request.sent + length call.received in
+    let (is_one, _) = halves (is_call name call) (succeeded call) passes in
+    ap (λ b. b && elim call.result as (λ _. Bool) [ pos n ↦ eqb (size + n) 0 | _ ↦ false ])
+      (has_a_name name call.request.name other is_one)
+
+-- Whether `all_calls` has it. It leaves out only the start of a session.
+abbrev is_listed : (earlier : Log) (own : ℕ) → Exchange → Bool
+is_listed earlier own call =
+    (eqb own 0 || not (is_start call)) || not (eqb (length (history own earlier)) 0)
+
+is_counted : (name : String)
+    → is_named name "" ≡ false
+    → (earlier : Log) (own : ℕ) (call : Exchange)
+    → Holds (is_good name call)
+    → Holds (is_listed earlier own call)
+is_counted name other earlier own call passes =
+    on_left (not (eqb (length (history own earlier)) 0))
+      (on_right (eqb own 0) (ap not (no_start name other call passes)))
+
+grows : (test : Exchange → Bool) (call : Exchange) (calls : List Exchange) (is_added : Bool)
+    → Holds (any test calls)
+    → Holds (any test (cond is_added (calls ++ [ call ]) calls))
+grows test call calls true found = any_and_one test calls call ∙ on_left (test call) found
+grows _ _ _ false found = found
+
+grows_by : (test : Exchange → Bool) (call : Exchange) (calls : List Exchange) (is_added : Bool)
+    → Holds is_added
+    → Holds (test call)
+    → Holds (any test (cond is_added (calls ++ [ call ]) calls))
+grows_by test call calls true _ passes =
+    any_and_one test calls call ∙ on_right (any test calls) passes
+grows_by _ _ _ false never _ = absurd (cc only never)
+
+still_all : (test : Exchange → Bool) (call : Exchange) (calls : List Exchange) (is_added : Bool)
+    → Holds (all test calls)
+    → Holds (test call)
+    → Holds (all test (cond is_added (calls ++ [ call ]) calls))
+still_all test call calls true so_far passes = all_and_one test calls call ∙ both so_far passes
+still_all _ _ _ false so_far _ = so_far
+
+was_found : (test : Exchange → Bool) (call : Exchange) (calls : List Exchange) (is_added : Bool)
+    → Holds (any test (cond is_added (calls ++ [ call ]) calls))
+    → Holds (any test calls) ⊎ (Holds is_added × Holds (test call))
+was_found test call calls true found =
+    either_way (one_of (any test calls) (test call) (sym (any_and_one test calls call) ∙ found))
+      (λ sooner. inl sooner) λ now. inr (refl, now)
+was_found _ _ _ false found = inl found
+
+-- What a session did, the program did.
+among_all : (name : String)
+    → is_named name "" ≡ false
+    → (session : ℕ) (log : Log)
+    → Holds (did (is_good name) session log)
+    → Holds (any (is_good name) (all_calls log))
+among_all _ _ _ no_calls never = never
+among_all name other session (then_call earlier own call) found =
+    either_way (was_found (is_good name) call (history session earlier) (eqb session own) found)
+      (λ sooner.
+        grows (is_good name) call (all_calls earlier) (is_listed earlier own call)
+          (among_all name other session earlier sooner))
+      λ now.
+        grows_by (is_good name) call (all_calls earlier) (is_listed earlier own call)
+          (is_counted name other earlier own call now.1) now.1
+
+-- And every rename was session 5's.
+renames_there : (log : Log)
+    → AllExpected its_names log
+    → Holds (any (is_good "renameat2") (all_calls log))
+    → Holds (did (is_good "renameat2") 5 log)
+renames_there no_calls _ never = never
+renames_there (then_call earlier own call) (before, last) found =
+    either_way
+      (was_found (is_good "renameat2") call (all_calls earlier) (is_listed earlier own call) found)
+      (λ sooner.
+        grows (is_good "renameat2") call (history 5 earlier) (eqb 5 own)
+          (renames_there earlier before sooner))
+      λ now.
+        let is_one = (halves (is_call "renameat2" call) (succeeded call) now.1).0 in
+        grows_by (is_good "renameat2") call (history 5 earlier) (eqb 5 own)
+          (before_a_rename earlier own call last is_one).is_fifth now.1
+
+-- A rename succeeded, and some later sync did.
+abbrev synced_after : List Exchange → Bool
+synced_after [] = false
+synced_after (call ∷ rest) =
+    (is_good "renameat2" call && any (is_good "fsync") rest) || synced_after rest
+
+regrouped : (a b c d e : Bool)
+    → ((a && (b || c)) || (d || (e && c))) ≡ (((a && b) || d) || ((a || e) && c))
+regrouped false _ _ _ _ = refl
+regrouped true true _ _ _ = refl
+regrouped true false true true _ = refl
+regrouped true false true false _ = refl
+regrouped true false false true _ = refl
+regrouped true false false false true = refl
+regrouped true false false false false = refl
+
+synced_and_one : (calls : List Exchange) (call : Exchange)
+    → synced_after (calls ++ [ call ])
+      ≡ (synced_after calls || (any (is_good "renameat2") calls && is_good "fsync" call))
+synced_and_one [] call = and_or_false (is_good "renameat2" call)
+synced_and_one (first ∷ rest) call =
+    (λ i.
+      (is_good "renameat2" first && any_and_one (is_good "fsync") rest call i)
+      || synced_and_one rest call i)
+    ∙ regrouped (is_good "renameat2" first) (any (is_good "fsync") rest) (is_good "fsync" call)
+        (synced_after rest) (any (is_good "renameat2") rest)
+
+still_synced : (call : Exchange) (calls : List Exchange) (is_added : Bool)
+    → Holds (synced_after calls)
+    → Holds (synced_after (cond is_added (calls ++ [ call ]) calls))
+still_synced call calls true synced =
+    synced_and_one calls call
+    ∙ on_left (any (is_good "renameat2") calls && is_good "fsync" call) synced
+still_synced _ _ false synced = synced
+
+now_synced : (call : Exchange) (calls : List Exchange) (is_added : Bool)
+    → Holds is_added
+    → Holds (any (is_good "renameat2") calls)
+    → Holds (is_good "fsync" call)
+    → Holds (synced_after (cond is_added (calls ++ [ call ]) calls))
+now_synced call calls true _ renamed synced =
+    synced_and_one calls call ∙ on_right (synced_after calls) (both renamed synced)
+now_synced _ _ false never _ _ = absurd (cc only never)
+
+directory_last : (log : Log)
+    → AllExpected its_names log
+    → Holds (did (is_good "fsync") 4 log)
+    → Holds (synced_after (all_calls log))
+directory_last no_calls _ never = never
+directory_last (then_call earlier own call) (before, last) found =
+    either_way (was_found (is_good "fsync") call (history 4 earlier) (eqb 4 own) found)
+      (λ sooner.
+        still_synced call (all_calls earlier) (is_listed earlier own call)
+          (directory_last earlier before sooner))
+      λ now.
+        let is_one = (halves (is_call "fsync" call) (succeeded call) now.1).0 in
+        now_synced call (all_calls earlier) (is_listed earlier own call)
+          (is_counted "fsync" refl earlier own call now.1)
+          (among_all "renameat2" refl 5 earlier
+            (before_a_directory_sync earlier own call last now.0 is_one))
+          now.1
+
+nothing_yet : (names : Option Names) → Allowed names no_calls
+nothing_yet (Some _) = tt
+nothing_yet None = tt
+
+was_allowed : (names : Option Names) (log : Log)
+    → Throughout (Kept (Allowed names)) log
+    → Allowed names log
+was_allowed names log kept =
+    either_way
+      (at_the_last (WithFiles (Allowed names)) log (kept_throughout (Allowed names) log kept))
+      (λ empty. subst (Allowed names) empty (nothing_yet names)) λ holds. holds.1
+
+-- ---- What a status says of the calls themselves, with no mention of sessions
+
+zero_was_synced : (calls : List Exchange) → Accepts command 0 calls → Holds (synced_after calls)
+zero_was_synced _ (log, (kept, exits), has_all) =
+    (λ i. synced_after (sym has_all i))
+    ∙ directory_last log (was_allowed (Some its_names) log kept) (zero_asks log exits).1
+
+three_was_renamed : (calls : List Exchange)
+    → Accepts command 3 calls
+    → Holds (any (is_good "renameat2") calls)
+three_was_renamed _ (log, (_, exits), has_all) =
+    (λ i. any (is_good "renameat2") (sym has_all i))
+    ∙ among_all "renameat2" refl 5 log (three_asks log exits).0
+
+one_was_not_renamed : (calls : List Exchange)
+    → Accepts command 1 calls
+    → ¬ (Holds (any (is_good "renameat2") calls))
+one_was_not_renamed _ (log, (kept, exits), has_all) renamed =
+    let there =
+      renames_there log (was_allowed (Some its_names) log kept)
+        ((λ i. any (is_good "renameat2") (has_all i)) ∙ renamed) in
+    let wrong : false ≡ true = sym (one_asks log exits).0 ∙ there in cc only wrong
+
+-- ---- Refused as an exit, however the calls are shared out
+
+abbrev NoExit : (arguments : List (List ℕ)) (status : ℕ) → List Exchange → Type 0
+NoExit arguments status calls = ¬ (Accepts arguments status calls)
+
+unsynced : (calls : List Exchange) → synced_after calls ≡ false → NoExit command 0 calls
+unsynced calls never exits =
+    let wrong : false ≡ true = sym never ∙ zero_was_synced calls exits in cc only wrong
+
+-- So a `main` that just returns 0 doesn't meet it.
+does_nothing : NoExit command 0 []
+does_nothing = unsynced _ refl
+
+only_reads : NoExit command 0 [ ask (pos 16), read_ [ 7, 8 ], read_ [] ]
+only_reads = unsynced _ refl
+
+skips_the_directory_sync : NoExit command 0 (before_it ++ [ rename (pos 0), close_ 4 ])
+skips_the_directory_sync = unsynced _ refl
+
+hides_a_failed_directory_sync :
+    NoExit command 0 (before_it ++ [ rename (pos 0), fsync 4 eio, close_ 4 ])
+hides_a_failed_directory_sync = unsynced _ refl
+
+syncs_the_directory_too_early :
+    NoExit command 0 (before_it ++ [ fsync 4 (pos 0), rename (pos 0), close_ 4 ])
+syncs_the_directory_too_early = unsynced _ refl
+
+hides_a_failed_rename :
+    NoExit command 0 (before_it ++ [ rename eisdir, fsync 4 (pos 0), close_ 4 ])
+hides_a_failed_rename = unsynced _ refl
+
+says_3_without_a_rename : NoExit command 3 (before_it ++ [ close_ 4 ])
+says_3_without_a_rename exits =
+    let wrong : false ≡ true = three_was_renamed _ exits in cc only wrong
+
+says_1_after_the_rename : NoExit command 1 (before_it ++ [ rename (pos 0), close_ 4 ])
+says_1_after_the_rename exits = one_was_not_renamed _ exits refl
+
+-- These arguments are good, so it can't say that they aren't, whatever it did.
+says_2_to_good_arguments : (calls : List Exchange) → NoExit command 2 calls
+says_2_to_good_arguments _ (_, (_, inl (is, _, _)), _) = omega only is
+says_2_to_good_arguments _ (_, (_, inr (inl (is, _, _))), _) = omega only is
+says_2_to_good_arguments _ (_, (_, inr (inr (is, _, _))), _) = omega only is
+
+-- And with no names it has no other status.
+says_2_if_it_has_no_names : (arguments : List (List ℕ)) (status : ℕ) (calls : List Exchange)
+    → names_in arguments ≡ None
+    → Accepts arguments status calls
+    → status ≡ 2
+says_2_if_it_has_no_names _ status _ none_ (log, (_, exits), _) =
+    subst (λ names. Exits names status log) none_ exits
+
+says_0_to_a_slash : (calls : List Exchange) → NoExit with_a_slash 0 calls
+says_0_to_a_slash calls exits =
+    let wrong : 0 ≡ 2 = says_2_if_it_has_no_names with_a_slash 0 calls refl exits in omega only wrong
+
+says_0_with_no_arguments : (calls : List Exchange) → NoExit [ put_ ] 0 calls
+says_0_with_no_arguments calls exits =
+    let wrong : 0 ≡ 2 = says_2_if_it_has_no_names [ put_ ] 0 calls refl exits in omega only wrong
+
+-- Status 1 also asks for the removal. This is about one way to share the calls out.
+abbrev left : Log
+left = log_of (has_begun ++ [ (3, write_ 2), (3, fsync 3 eio), (3, close_ 3), (4, close_ 4) ])
+
+neither : (true ≡ false) ⊎ ((false ≡ true) ⊎ (false ≡ true)) → ⊥
+neither (inl wrong) = cc only wrong
+neither (inr (inl wrong)) = cc only wrong
+neither (inr (inr wrong)) = cc only wrong
+
+leaves_its_draft : ¬ (Exits (Some its_names) 1 left)
+leaves_its_draft exits = neither (one_asks left exits).1
+
+-- And status 3 asks that no sync of the directory succeeded, again for one way to share the calls out.
+abbrev replaced : Log
+replaced =
+    log_of
+      (has_begun ++ has_written ++ [ (5, rename (pos 0)), (4, fsync 4 (pos 0)), (4, close_ 4) ])
+
+hides_a_good_directory_sync : ¬ (Exits (Some its_names) 3 replaced)
+hides_a_good_directory_sync exits =
+    let wrong : true ≡ false = (three_asks replaced exits).1 in cc only wrong
+
+-- ---- With no names it touches no file, however the calls are shared out
+
+abbrev is_message : Exchange → Bool
+is_message call = is_call "write" call && eqb (get_or call.request.arguments 0 0) 2
+
+only_messages : (log : Log) → OnlyTells log → Holds (all is_message (all_calls log))
+only_messages no_calls _ = refl
+only_messages (then_call earlier own call) (before, (_, is)) =
+    still_all is_message call (all_calls earlier) (is_listed earlier own call)
+      (only_messages earlier before) λ i. is_message (record call { request = sym is i })
+
+touches_nothing : (arguments : List (List ℕ))
+    → names_in arguments ≡ None
+    → (calls : List Exchange)
+    → AlwaysInSessions (Kept (Allowed (names_in arguments))) calls
+    → Holds (all is_message calls)
+touches_nothing arguments none_ calls (log, kept, has_all) =
+    (λ i. all is_message (sym has_all i))
+    ∙ only_messages log
+        (subst (λ names. Allowed names log) none_ (was_allowed (names_in arguments) log kept))
+
+-- "d/a/b.0123456789abcdef", for `put d a/b`. It would sync "d", and "d/a" has the file.
+creates_past_a_slash :
+    ¬ (AlwaysInSessions (Kept (Allowed (names_in with_a_slash)))
+        [ create ([ 100, 47, 97, 47, 98, 46 ] ++ sixteen) (pos 3) ])
+creates_past_a_slash kept =
+    let wrong : false ≡ true = touches_nothing with_a_slash refl _ kept in cc only wrong
+
+-- ---- No rename without a sync that succeeded, however the calls are shared out
+
+syncs_first : (log : Log)
+    → AllExpected its_names log
+    → Holds (any (is_call "renameat2") (all_calls log))
+    → Holds (any (is_good "fsync") (all_calls log))
+syncs_first no_calls _ never = never
+syncs_first (then_call earlier own call) (before, last) found =
+    grows (is_good "fsync") call (all_calls earlier) (is_listed earlier own call)
+      (either_way
+        (was_found (is_call "renameat2") call (all_calls earlier) (is_listed earlier own call) found)
+        (λ sooner. syncs_first earlier before sooner)
+        λ now.
+          among_all "fsync" refl 3 earlier
+            (has_a_sync (before_a_rename earlier own call last now.1).filled))
+
+a_rename_needs_a_sync : (calls : List Exchange)
+    → AlwaysInSessions (Kept (Allowed (names_in command))) calls
+    → Holds (any (is_call "renameat2") calls)
+    → Holds (any (is_good "fsync") calls)
+a_rename_needs_a_sync _ (log, kept, has_all) renamed =
+    (λ i. any (is_good "fsync") (sym has_all i))
+    ∙ syncs_first log (was_allowed (Some its_names) log kept)
+        ((λ i. any (is_call "renameat2") (has_all i)) ∙ renamed)
+
+never_syncs_at_all :
+    ¬ (AlwaysInSessions (Kept (Allowed (names_in command)))
+        [
+          ask (pos 16), read_ [ 7, 8 ], read_ [], create new_out (pos 3), open_d (pos 4), write_ 2,
+          close_ 3, rename (pos 0),
+        ])
+never_syncs_at_all kept =
+    let wrong : false ≡ true = a_rename_needs_a_sync _ kept refl in cc only wrong

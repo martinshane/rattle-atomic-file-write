@@ -1,0 +1,68 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.put.crate.given use
+    digits_of-given, is_dots-given, is_name-given, is_path-given, put_at-given, read_all-given,
+    replace-given, run-given, write_all-given
+from Rattle.put.specs.Claim use AllExpected, has_only, lacks, named
+from Rattle.put.specs.Steps use HasGathered, HasSent, hex, opening_of
+from Rattle.std.specs.Lemmas.Fs use IsSame, ghost_for
+from RattleLanguage.Options use all
+from native.Bool use ltb
+from std.Bool use true
+from std.List use []
+from std.Path use ◌≡◌
+
+-- ---- The command line and the paths
+
+-- What is left has the same answer as the whole.
+abbrev pub is_dots {𝓁} : is_dots-given {𝓁, _}
+is_dots = record { loop-rest = λ now. has_only 46 now.rest.now ≡ has_only 46 now.args.name.now }
+
+abbrev pub is_name {𝓁} : is_name-given {𝓁, _}
+is_name = record {
+  loop-rest = λ now.
+      (lacks 47 now.rest.now ≡ lacks 47 now.args.name.now)
+      × (lacks 0 now.rest.now ≡ lacks 0 now.args.name.now);
+}
+
+abbrev pub is_path {𝓁} : is_path-given {𝓁, _}
+is_path = record {
+  loop-rest = λ now. all (ltb 0) now.rest.now ≡ true → all (ltb 0) now.args.text.now ≡ true;
+}
+
+abbrev pub digits_of {𝓁} : digits_of-given {𝓁, _}
+digits_of = record {
+  loop-byte = λ now. hex now.digits now.byte-iterator ≡ hex [] now.args.bytes.now;
+}
+
+-- ---- The input and the draft
+
+abbrev pub read_all {𝓁} : (generics : _) → read_all-given {𝓁, _} generics
+read_all _ = record {
+  loop-count = λ now. IsSame now.args.input.old now.input.old × HasGathered now.input.old now.bytes;
+}
+
+abbrev pub write_all {𝓁} : (generics : _) → write_all-given {𝓁, _} generics
+write_all _ = record {
+  loop-bytes = λ now.
+      IsSame now.args.draft.old.session now.draft.old.session
+      × HasSent (opening_of now.args.draft.old) now.draft.old now.args.bytes.now now.bytes.now;
+}
+
+-- ---- The names that each function's claim is about
+
+abbrev pub replace {𝓁} : (ghosts : _) → replace-given {𝓁} ghosts
+replace ghosts = record {
+  StdinSession-ghosts = record { allows = ghost_for (AllExpected ghosts.names) };
+  File-ghosts = record { allows = ghost_for (AllExpected ghosts.names) };
+}
+
+-- The second is for `File::remove`.
+abbrev pub put_at {𝓁} : (ghosts : _) → put_at-given {𝓁} ghosts
+put_at ghosts = record {
+  replace-ghosts = λ _. record { names = ghosts.names };
+  File-ghosts = record { allows = ghost_for (AllExpected ghosts.names) };
+}
+
+abbrev pub run {𝓁} : run-given {𝓁}
+run = record { put_at-ghosts = λ args. record { names = named args.directory args.name } }

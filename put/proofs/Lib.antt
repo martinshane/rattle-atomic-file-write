@@ -1,0 +1,772 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+mod Calls
+mod Guarantee
+mod Names
+mod Refutations
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+use Rattle.put.crate.needs as needs
+from Rattle.put.crate.proofs.Calls use
+    after_one, are_chosen, asks_now, at_its_end, empty_if_no_length, errno, exits_ok, exits_removed,
+    exits_synced, exits_unmade, exits_unsynced, expected, finishes, for_good, gathers, gives_up,
+    gives_up_early, has_created, has_directory, has_draft, has_input, has_opened, has_tried,
+    is_filled, is_fourth, is_new_file, is_numbered, is_open_at, is_rename_to, just_created,
+    left_behind, may_create, may_open, may_rename, may_sync_directory, never_created, one_later,
+    removing, sent_more, settles_early, tells_now, was_done, was_not_done
+from Rattle.put.crate.proofs.Names use
+    alike, all_dots, are_paths, ends, goes_on, has_another, has_names, has_neither, has_no_directory,
+    has_no_name, has_slash, has_zero, just_three, stops, too_long, unlike
+from Rattle.put.specs.Claim use
+    AllExpected, Allowed, Exits, Failed, IsNewFile, Succeeded, begins, named, names_in,
+    opens_directory, reads, syncs, writes
+from Rattle.put.specs.Steps use Filled, HasAll, HasGathered, HasSent, joined, opening_of
+from Rattle.std.specs.Lemmas.Fs use
+    IsSame, did_not_open, did_open, did_succeed, ghost_for, means_it, neither_panics, same_after,
+    still_same, was_ok, within_claim
+from Rattle.std.specs.System.Files use Kept
+from Rattle.std.specs.System.Fs.Clauses use IsPath, OpenFile, progress
+from Rattle.std.specs.System.Fs.Control use are_valid
+from Rattle.std.specs.System.Io use bytes_in, bytes_read, count_of
+from RattleDescriptions.Io.Known use MayEndAs
+from RattleDescriptions.Io.Sessions use a_start
+from RattleGenerated.Prelude use Some
+from RattleLanguage.Options use all
+from native.Bool use eqb, ltb, ltb-eq-true_iff
+from native.List use drop, length, length-replicate
+from std.Bool use not, ◌&&◌
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The command line and the paths. The default tactic answers `join`, `digit` and `digits_of`.
+
+pub is_dots {𝓁} : needs.is_dots-needs {𝓁}
+is_dots = record {
+  returns-then-len-gt2 = λ known.
+      too_long known.args.name.now (omega only (known.len.ensures.value, known.if-len-gt2.is));
+  loop-rest-init = λ _. refl;
+  returns-then-first-ne46 = λ known.
+      let first = known.element-rest in
+      let is_other = unlike first.value 46 λ same. omega only (same, known.if-first-ne46.is) in
+      has_another known.args.name.now
+        (stops {whole = known.args.name.now} (λ byte. eqb byte 46) known.loop-rest.invariant first.starts is_other);
+  loop-rest-preserved = λ known.
+      let first = known.element-rest in
+      goes_on {whole = known.args.name.now} (λ byte. eqb byte 46) known.loop-rest.invariant
+        (first.starts ∙ ap (λ rest. first.value ∷ rest) known.middle-others.ensures.rest)
+        (alike first.value 46 (omega only known.if-first-ne46.is));
+  returns = λ known.
+      let is_empty : known.loop-rest.rest.now ≡ [] = grind known.if-len-ge1.is in
+      all_dots known.args.name.now (omega only (known.len.ensures.value, known.if-len-gt2.is))
+        (ends {whole = known.args.name.now} (λ byte. eqb byte 46) known.loop-rest.invariant is_empty);
+}
+
+pub is_name {𝓁} : needs.is_name-needs {𝓁}
+is_name = record {
+  loop-rest-init = λ _. (refl, refl);
+  returns-then-first-eq47 = λ known.
+      let first = known.element-rest in
+      let is_slash = alike first.value 47 (omega only known.if-first-eq47.is) in
+      has_slash known.args.name.now
+        (stops {whole = known.args.name.now} (λ byte. not (eqb byte 47)) known.loop-rest.invariant.0 first.starts (ap not is_slash));
+  returns-then-first-eq0 = λ known.
+      let first = known.element-rest in
+      let is_zero = alike first.value 0 (omega only known.if-first-eq0.is) in
+      has_zero known.args.name.now
+        (stops {whole = known.args.name.now} (λ byte. not (eqb byte 0)) known.loop-rest.invariant.1 first.starts (ap not is_zero));
+  loop-rest-preserved = λ known.
+      let first = known.element-rest in
+      let split = first.starts ∙ ap (λ rest. first.value ∷ rest) known.middle-others.ensures.rest in
+      let no_slash = unlike first.value 47 λ same. omega only (same, known.if-first-eq47.is) in
+      let no_zero = unlike first.value 0 λ same. omega only (same, known.if-first-eq0.is) in
+      (goes_on {whole = known.args.name.now} (λ byte. not (eqb byte 47)) known.loop-rest.invariant.0 split (ap not no_slash),
+        goes_on {whole = known.args.name.now} (λ byte. not (eqb byte 0)) known.loop-rest.invariant.1 split (ap not no_zero));
+  returns = λ known.
+      let is_empty : known.loop-rest.rest.now ≡ [] = grind known.if-len-ge1.is in
+      has_neither known.args.name.now
+        (ends {whole = known.args.name.now} (λ byte. not (eqb byte 47)) known.loop-rest.invariant.0 is_empty)
+        (ends {whole = known.args.name.now} (λ byte. not (eqb byte 0)) known.loop-rest.invariant.1 is_empty)
+        known.is_dots.ensures.value;
+}
+
+-- Each successful `next_bytes` splits what was left into its first argument and the others.
+pub parse {𝓁} : needs.parse-needs {𝓁}
+parse = record {
+  returns-in_err-_program = λ known.
+      let none_ = (rw known.in_err-_program.is at known.next_bytes-_program.ensures.value).0 in
+      rw none_ refl;
+  returns-in_err-directory = λ known.
+      let one = rw known.in_ok-_program.is at known.next_bytes-_program.ensures.value in
+      let none_ = (rw known.in_err-directory.is at known.next_bytes-directory.ensures.value).0 in
+      rw (one, none_) refl;
+  returns-in_err-name = λ known.
+      let one = rw known.in_ok-_program.is at known.next_bytes-_program.ensures.value in
+      let two = rw known.in_ok-directory.is at known.next_bytes-directory.ensures.value in
+      let none_ = (rw known.in_err-name.is at known.next_bytes-name.ensures.value).0 in
+      rw (one, two, none_) refl;
+  returns-else-next_bytes = λ known.
+      let one = rw known.in_ok-_program.is at known.next_bytes-_program.ensures.value in
+      let two = rw known.in_ok-directory.is at known.next_bytes-directory.ensures.value in
+      let three = rw known.in_ok-name.is at known.next_bytes-name.ensures.value in
+      let four = rw known.in-Some.is at known.next_bytes.ensures.value in
+      rw (one, two, three, four) refl;
+  returns-then-len-eq0 = λ known.
+      let one = rw known.in_ok-_program.is at known.next_bytes-_program.ensures.value in
+      let two = rw known.in_ok-directory.is at known.next_bytes-directory.ensures.value in
+      let three = rw known.in_ok-name.is at known.next_bytes-name.ensures.value in
+      let none_ = (rw known.in-None.is at known.next_bytes.ensures.value).0 in
+      has_no_directory (just_three one two three none_)
+        (omega only (known.len.ensures.value, known.if-len-eq0.is));
+  returns-then-not-is_name = λ known.
+      let one = rw known.in_ok-_program.is at known.next_bytes-_program.ensures.value in
+      let two = rw known.in_ok-directory.is at known.next_bytes-directory.ensures.value in
+      let three = rw known.in_ok-name.is at known.next_bytes-name.ensures.value in
+      let none_ = (rw known.in-None.is at known.next_bytes.ensures.value).0 in
+      has_no_name (just_three one two three none_)
+        (omega only (known.len.ensures.value, known.if-len-eq0.is))
+        (sym known.is_name.ensures.value ∙ known.if-not-is_name.is);
+  returns = λ known.
+      let one = rw known.in_ok-_program.is at known.next_bytes-_program.ensures.value in
+      let two = rw known.in_ok-directory.is at known.next_bytes-directory.ensures.value in
+      let three = rw known.in_ok-name.is at known.next_bytes-name.ensures.value in
+      let none_ = (rw known.in-None.is at known.next_bytes.ensures.value).0 in
+      let directory = equal_clones _ _ known.to_vec-own_directory.ensures.value in
+      let name = equal_clones _ _ known.to_vec-own_name.ensures.value in
+      has_names (just_three one two three none_)
+        (omega only (known.len.ensures.value, known.if-len-eq0.is))
+        (sym known.is_name.ensures.value ∙ known.if-not-is_name.is)
+      ∙ λ i. Some (named (sym directory i) (sym name i));
+}
+
+-- Like upstream's `cp/named`.
+pub is_path {𝓁} : needs.is_path-needs {𝓁}
+is_path = record {
+  loop-rest-init = λ _ holds. holds;
+  returns-then-first-eq0 = λ _ no. cc only no;
+  loop-rest-preserved = λ known others.
+      let first = known.element-rest in
+      let split = first.starts ∙ ap (λ rest. first.value ∷ rest) known.middle-others.ensures.rest in
+      let is_positive = (ltb-eq-true_iff 0 first.value).1 (omega only known.if-first-eq0.is) in
+      known.loop-rest.invariant (ap (all (ltb 0)) split ∙ λ i. is_positive i && others i);
+  returns = λ known is_short. grind;
+}
+
+-- ---- Functions that take a file or a session, as records like those of upstream's `cp`
+
+pub read_all {𝓁} : (generics : _) → needs.read_all-needs {𝓁} generics
+read_all generics = record {
+  loop-count-init = λ known.
+      let (_, began) = known.requires.started in
+      ((refl, refl), record {
+        before = [];
+        are_all = sym began;
+        are_reads = tt;
+        gave = ap (bytes_in 0) began ∙ sym known.new-bytes.ensures.value;
+      });
+  read-count-requires-clause-not_empty = λ known. omega only known.ranges-loop-count.buffer-length;
+  read-count-requires-clause-allowed = λ known.
+      let (names, means) = known.requires.claim in
+      expected names generics.StdinSession-ghosts.allows means known.loop-count.input _
+        ((known.loop-count.invariant.0).1 ∙ known.requires.started.0)
+        λ _ _ is _ _ _. reads (_, is);
+  returns-in_err-count-clause-stays = λ known.
+      let (call, _, added, _, _) = known.read-count.ensures.reads in
+      subst (IsSame known.args.input.old) (sym known.end-input)
+        (still_same known.args.input.old known.loop-count.input known.borrow-read-2.new
+          known.loop-count.invariant.0 (same_after known.loop-count.input call added.0));
+  returns-in_err-count-clause-gathered = λ _. tt;
+  returns-then-count-eq0-clause-stays = λ known.
+      let (call, _, added, _, _) = known.read-count.ensures.reads in
+      subst (IsSame known.args.input.old) (sym known.end-input)
+        (still_same known.args.input.old known.loop-count.input known.borrow-read-2.new
+          known.loop-count.invariant.0 (same_after known.loop-count.input call added.0));
+  returns-then-count-eq0-clause-gathered = λ known.
+      let (call, is, added, _, is_result) = known.read-count.ensures.reads in
+      let answer = was_ok errno call.result is_result known.in_ok-count.is in
+      let room : 0 < length known.loop-count.buffer =
+        omega only known.ranges-loop-count.buffer-length in
+      subst (λ input. HasAll input known.loop-count.bytes) (sym known.end-input)
+        (at_its_end call known.loop-count.invariant.1 is room added.0 answer known.if-count-eq0.is);
+  split_at-requires = λ known.
+      let (call, is, _, _, is_result) = known.read-count.ensures.reads in
+      let answer = was_ok errno call.result is_result known.in_ok-count.is in
+      let is_count : count_of call ≡ known.in_ok-count.field-0 =
+        λ i. count_of (record call { result = answer i }) in
+      omega only (is.at_most, is_count, known.read-count.ensures.same_length);
+  returns-then-size-gt1073741824-clause-stays = λ known.
+      let (call, _, added, _, _) = known.read-count.ensures.reads in
+      subst (IsSame known.args.input.old) (sym known.end-input)
+        (still_same known.args.input.old known.loop-count.input known.borrow-read-2.new
+          known.loop-count.invariant.0 (same_after known.loop-count.input call added.0));
+  returns-then-size-gt1073741824-clause-gathered = λ _. tt;
+  loop-count-preserved = λ known.
+      let (call, is, added, received, is_result) = known.read-count.ensures.reads in
+      let answer = was_ok errno call.result is_result known.in_ok-count.is in
+      let is_count : count_of call ≡ known.in_ok-count.field-0 =
+        λ i. count_of (record call { result = answer i }) in
+      let is_front : bytes_read call ≡ known.split_at.result.0.now = cc in
+      let (clones, are_clones, whole) = known.extend_from_slice.ensures.value in
+      let copied = equal_clones _ _ are_clones in
+      let grew : known.loop-count.bytes ++ bytes_read call ≡ known.borrow-extend_from_slice.new =
+        (λ i. known.loop-count.bytes ++ (is_front ∙ sym copied) i) ∙ sym whole in
+      let room : 0 < length known.loop-count.buffer =
+        omega only known.ranges-loop-count.buffer-length in
+      (still_same known.args.input.old known.loop-count.input known.borrow-read-2.new
+          known.loop-count.invariant.0 (same_after known.loop-count.input call added.0),
+        subst (HasGathered known.borrow-read-2.new) grew
+          (gathers call known.loop-count.invariant.1 is room added.0 answer));
+}
+
+pub write_all {𝓁} : (generics : _) → needs.write_all-needs {𝓁} generics
+write_all generics = record {
+  loop-bytes-init = λ known. ((refl, refl), known.requires.created.1);
+  write-written-requires = λ known.
+      let (names, means) = known.requires.claim in
+      record {
+        not_empty = omega;
+        allowed =
+            expected names generics.File-ghosts.allows means known.loop-bytes.draft.session _
+              ((known.loop-bytes.invariant.0).1 ∙ known.requires.created.0)
+              λ _ _ is _ _ _. writes known.loop-bytes.draft.descriptor (_, is);
+      };
+  returns-in_err-written-clause-stays = λ known.
+      let (call, _, made, _) = known.write-written.ensures.value in
+      subst (λ (file : OpenFile). IsSame known.args.draft.old.session file.session)
+        (sym known.end-draft)
+        (still_same known.args.draft.old.session known.loop-bytes.draft.session
+          known.borrow-write.new.session known.loop-bytes.invariant.0
+          (same_after known.loop-bytes.draft.session call (after_one made)));
+  returns-in_err-written-clause-sent = λ _. tt;
+  returns-then-written-eq0-clause-stays = λ known.
+      let (call, _, made, _) = known.write-written.ensures.value in
+      subst (λ (file : OpenFile). IsSame known.args.draft.old.session file.session)
+        (sym known.end-draft)
+        (still_same known.args.draft.old.session known.loop-bytes.draft.session
+          known.borrow-write.new.session known.loop-bytes.invariant.0
+          (same_after known.loop-bytes.draft.session call (after_one made)));
+  returns-then-written-eq0-clause-sent = λ _. tt;
+  split_at-bytes-requires = λ known.
+      let (call, is, _, is_result) = known.write-written.ensures.value in
+      subst
+        (λ answer. count_of (record call { result = answer }) ≤ length known.loop-bytes.bytes.now)
+        (was_ok errno call.result is_result known.in_ok-written.is) is.at_most;
+  loop-bytes-preserved = λ known.
+      let (call, is, made, is_result) = known.write-written.ensures.value in
+      let any : 0 < length known.loop-bytes.bytes.now = omega in
+      let is_rest : drop known.in_ok-written.field-0 known.loop-bytes.bytes.now
+          ≡ known.split_at-bytes.result.1.now =
+        cc in
+      (still_same known.args.draft.old.session known.loop-bytes.draft.session
+          known.borrow-write.new.session known.loop-bytes.invariant.0
+          (same_after known.loop-bytes.draft.session call (after_one made)),
+        subst (HasSent (opening_of known.args.draft.old) known.borrow-write.new known.args.bytes.now)
+          is_rest
+          (sent_more call known.loop-bytes.invariant.1 is any made
+            (was_ok errno call.result is_result known.in_ok-written.is)));
+  returns-clause-stays = λ known.
+      subst (λ (file : OpenFile). IsSame known.args.draft.old.session file.session)
+        (sym known.end-draft) known.loop-bytes.invariant.0;
+  returns-clause-sent = λ known.
+      let opening = opening_of known.args.draft.old in
+      let is_empty = empty_if_no_length known.loop-bytes.bytes.now omega in
+      subst (λ (file : OpenFile). HasSent opening file known.args.bytes.now []) (sym known.end-draft)
+        (subst (HasSent opening known.loop-bytes.draft known.args.bytes.now) is_empty
+          known.loop-bytes.invariant.1);
+}
+
+pub fill {𝓁} : (generics : _) → needs.fill-needs {𝓁} generics
+fill generics = record {
+  write_all-requires-clause-claim = λ known. known.requires.claim;
+  write_all-requires-clause-created = λ known. known.requires.created;
+  returns-in_err-write_all-clause-filled = λ _. tt;
+  sync_all-requires = λ known.
+      let (names, means) = known.requires.claim in
+      expected names generics.File-ghosts.allows means known.borrow-write_all.new.session _
+        (known.write_all.ensures.stays.1 ∙ known.requires.created.0)
+        λ _ _ is _ _ _. syncs known.borrow-write_all.new.descriptor is;
+  returns-in_err-sync_all-clause-filled = λ _. tt;
+  returns-in_err-close-clause-filled = λ _. tt;
+  returns-clause-filled = λ known.
+      let old = known.args.draft.session in
+      let written = known.borrow-write_all.new in
+      let synced = known.borrow-sync_all.new in
+      let sync = known.sync_all.ensures.value in
+      let (close, is_close, is_over, answered) = known.close.ensures.value in
+      for_good old synced.session close
+        (still_same old written.session synced.session known.write_all.ensures.stays
+          (same_after written.session sync.call (after_one sync.made)))
+        is_over
+        λ _.
+          is_filled sync.call close (rw known.in_ok-write_all.is at known.write_all.ensures.sent)
+            sync.is (was_done sync.call.result sync.gives known.in_ok-sync_all.is) sync.made is_close
+            (_, was_ok errno close.result answered known.in_ok-close.is);
+}
+
+-- ---- `replace`, a goal at a time like upstream's `directories`. It starts with one own call, for the random bytes.
+-- Then `two` counts the start of the input too, `three` the draft, `four` the directory and `five` the rename.
+
+pub replace-stdin_session-input-requires {𝓁} : needs.replace-stdin_session-input-requires-goal {𝓁}
+replace-stdin_session-input-requires ghosts known = record {
+  plain = tt;
+  io =
+      may_open ghosts.names known.this-call.ends known.io.old _ (ap suc known.requires.io)
+        λ _ _ is _ _ _. begins is;
+}
+
+pub replace-stdin_session-input-always {𝓁} : needs.replace-stdin_session-input-always-goal {𝓁}
+replace-stdin_session-input-always ghosts _ =
+    let Claim = AllExpected ghosts.names in within_claim (ghost_for Claim) Claim (means_it Claim)
+
+pub replace-read_all-bytes-requires-clause-claim {𝓁} :
+    needs.replace-read_all-bytes-requires-clause-claim-goal {𝓁}
+replace-read_all-bytes-requires-clause-claim ghosts _ =
+    (ghosts.names, means_it (AllExpected ghosts.names))
+
+pub replace-read_all-bytes-requires-clause-started {𝓁} :
+    needs.replace-read_all-bytes-requires-clause-started-goal {𝓁}
+replace-read_all-bytes-requires-clause-started _ known =
+    let began = (known.stdin_session-input.ensures.io.0).0 in
+    ((λ i. (sym began i).id) ∙ ap suc known.requires.io, λ i. (sym began i).calls)
+
+-- It gave up on the input. Nothing else is open.
+pub replace-returns-in_err-bytes {𝓁} : needs.replace-returns-in_err-bytes-goal {𝓁}
+replace-returns-in_err-bytes ghosts known =
+    let two = one_later a_start known.stdin_session-input.ensures.io.1 known.requires.io in
+    let few : length known.stdin_session-input.io < 3 = omega only two in
+    record {
+      plain = tt;
+      io =
+          gives_up_early ghosts.names known.args.path.now
+            (progress known.this-call.ends known.stdin_session-input.io)
+            (known.end-made ∙ known.requires.plain.0) (inl few);
+    }
+
+pub replace-open-draft-requires {𝓁} : needs.replace-open-draft-requires-goal {𝓁}
+replace-open-draft-requires ghosts known =
+    let names = ghosts.names in
+    let run = known.this-call.ends in
+    let paths = known.requires.plain.1 in
+    let same = known.from_bytes-draft_name.ensures.value in
+    let options =
+      are_chosen known.new-options.ensures.value known.write.ensures.value
+        known.create_new.ensures.value known.end-value in
+    let input =
+      has_input names (progress run known.io.old) known.borrow-read_all.new known.requires.io
+        (known.stdin_session-input.ensures.io.0).0 known.read_all-bytes.ensures.stays
+        (rw known.in_ok-bytes.is at known.read_all-bytes.ensures.gathered) known.end.ensures.value in
+    let two = one_later a_start known.stdin_session-input.ensures.io.1 known.requires.io in
+    record {
+      plain = tt;
+      io = (ap are_valid options, subst IsPath (sym same) paths.draft_fits,
+          may_open names run known.stdin_session-input.io _ (ap suc two)
+            λ call now is is_now kept _.
+              may_create names known.args.path.now paths.is_draft input call now
+                (is_new_file {call = call} options same is) is_now kept);
+    }
+
+pub replace-open-draft-always {𝓁} : needs.replace-open-draft-always-goal {𝓁}
+replace-open-draft-always ghosts _ =
+    let Claim = AllExpected ghosts.names in within_claim (ghost_for Claim) Claim (means_it Claim)
+
+pub replace-open-draft-allowed {𝓁} : needs.replace-open-draft-allowed-goal {𝓁}
+replace-open-draft-allowed _ _ = neither_panics
+
+-- It couldn't create the draft, perhaps because someone else's is there.
+pub replace-returns-in_err-draft {𝓁} : needs.replace-returns-in_err-draft-goal {𝓁}
+replace-returns-in_err-draft ghosts known =
+    let names = ghosts.names in
+    let path = known.args.path.now in
+    let run = known.this-call.ends in
+    let options =
+      are_chosen known.new-options.ensures.value known.write.ensures.value
+        known.create_new.ensures.value known.end-value in
+    let two = one_later a_start known.stdin_session-input.ensures.io.1 known.requires.io in
+    let before = progress run known.stdin_session-input.io in
+    let created = known.open-draft.ensures.io.0 in
+    let three = one_later created.0 known.open-draft.ensures.io.1 two in
+    let is_new : IsNewFile path created.0 =
+      is_new_file {call = created.0} options known.from_bytes-draft_name.ensures.value created.1 in
+    record {
+      plain = tt;
+      io =
+          gives_up_early names path (progress run known.open-draft.io)
+            (known.end-made ∙ known.requires.plain.0)
+            (inr (three,
+                never_created {𝓁} names path before created.0 two created.2 is_new
+                  (did_not_open errno before _ created known.in_err-draft.is)));
+    }
+
+pub replace-open-directory-requires {𝓁} : needs.replace-open-directory-requires-goal {𝓁}
+replace-open-directory-requires ghosts known =
+    let paths = known.requires.plain.1 in
+    let given = known.from_bytes-parent_name.ensures.value in
+    let same = given ∙ paths.is_parent in
+    let two = one_later a_start known.stdin_session-input.ensures.io.1 known.requires.io in
+    let three = one_later (known.open-draft.ensures.io.0).0 known.open-draft.ensures.io.1 two in
+    record {
+      plain = tt;
+      io = (subst IsPath (sym given) paths.parent_fits,
+          may_open ghosts.names known.this-call.ends known.open-draft.io _ (ap suc three)
+            λ call _ is _ _ _. opens_directory (is_open_at {call = call} same is));
+    }
+
+pub replace-open-directory-always {𝓁} : needs.replace-open-directory-always-goal {𝓁}
+replace-open-directory-always ghosts _ =
+    let Claim = AllExpected ghosts.names in within_claim (ghost_for Claim) Claim (means_it Claim)
+
+pub replace-open-directory-allowed {𝓁} : needs.replace-open-directory-allowed-goal {𝓁}
+replace-open-directory-allowed _ _ = neither_panics
+
+pub replace-returns-in_err-directory {𝓁} : needs.replace-returns-in_err-directory-goal {𝓁}
+replace-returns-in_err-directory ghosts known =
+    let names = ghosts.names in
+    let path = known.args.path.now in
+    let run = known.this-call.ends in
+    let options =
+      are_chosen known.new-options.ensures.value known.write.ensures.value
+        known.create_new.ensures.value known.end-value in
+    let two = one_later a_start known.stdin_session-input.ensures.io.1 known.requires.io in
+    let before = progress run known.stdin_session-input.io in
+    let created = known.open-draft.ensures.io.0 in
+    let three = one_later created.0 known.open-draft.ensures.io.1 two in
+    let four = one_later (known.open-directory.ensures.io.0).0 known.open-directory.ensures.io.1 three in
+    let is_new : IsNewFile path created.0 =
+      is_new_file {call = created.0} options known.from_bytes-draft_name.ensures.value created.1 in
+    let made =
+      has_created names path before created.0 two created.2 is_new
+        (did_succeed errno before _ created known.in_ok-draft.is) in
+    record {
+      plain = tt;
+      io =
+          gives_up names path (progress run known.open-directory.io) known.end-made (made, inl four);
+    }
+
+pub replace-fill-requires-clause-claim {𝓁} : needs.replace-fill-requires-clause-claim-goal {𝓁}
+replace-fill-requires-clause-claim ghosts _ = (ghosts.names, means_it (AllExpected ghosts.names))
+
+pub replace-fill-requires-clause-created {𝓁} : needs.replace-fill-requires-clause-created-goal {𝓁}
+replace-fill-requires-clause-created _ known =
+    let two = one_later a_start known.stdin_session-input.ensures.io.1 known.requires.io in
+    let before = progress known.this-call.ends known.stdin_session-input.io in
+    let created = known.open-draft.ensures.io.0 in
+    just_created known.in_ok-draft.field-0 before created.0 two
+      (did_open errno before _ created known.in_ok-draft.is)
+      (is_numbered errno before _ created known.in_ok-draft.is)
+
+-- A write, the sync or the close failed.
+pub replace-returns-in_err-fill {𝓁} : needs.replace-returns-in_err-fill-goal {𝓁}
+replace-returns-in_err-fill ghosts known =
+    let names = ghosts.names in
+    let path = known.args.path.now in
+    let run = known.this-call.ends in
+    let options =
+      are_chosen known.new-options.ensures.value known.write.ensures.value
+        known.create_new.ensures.value known.end-value in
+    let two = one_later a_start known.stdin_session-input.ensures.io.1 known.requires.io in
+    let before = progress run known.stdin_session-input.io in
+    let created = known.open-draft.ensures.io.0 in
+    let three = one_later created.0 known.open-draft.ensures.io.1 two in
+    let four = one_later (known.open-directory.ensures.io.0).0 known.open-directory.ensures.io.1 three in
+    let is_new : IsNewFile path created.0 =
+      is_new_file {call = created.0} options known.from_bytes-draft_name.ensures.value created.1 in
+    let made =
+      has_created names path before created.0 two created.2 is_new
+        (did_succeed errno before _ created known.in_ok-draft.is) in
+    record {
+      plain = tt;
+      io =
+          gives_up names path (progress run known.open-directory.io) known.end-made (made, inl four);
+    }
+
+pub replace-rename-requires {𝓁} : needs.replace-rename-requires-goal {𝓁}
+replace-rename-requires ghosts known =
+    let names = ghosts.names in
+    let path = known.args.path.now in
+    let paths = known.requires.plain.1 in
+    let run = known.this-call.ends in
+    let same = known.from_bytes-draft_name.ensures.value in
+    let given = known.from_bytes-target_name.ensures.value in
+    let options =
+      are_chosen known.new-options.ensures.value known.write.ensures.value
+        known.create_new.ensures.value known.end-value in
+    let two = one_later a_start known.stdin_session-input.ensures.io.1 known.requires.io in
+    let three = one_later (known.open-draft.ensures.io.0).0 known.open-draft.ensures.io.1 two in
+    let four = one_later (known.open-directory.ensures.io.0).0 known.open-directory.ensures.io.1 three in
+    let input =
+      has_input names (progress run known.io.old) known.borrow-read_all.new known.requires.io
+        (known.stdin_session-input.ensures.io.0).0 known.read_all-bytes.ensures.stays
+        (rw known.in_ok-bytes.is at known.read_all-bytes.ensures.gathered) known.end.ensures.value in
+    let before_draft = progress run known.stdin_session-input.io in
+    let created = known.open-draft.ensures.io.0 in
+    let is_new : IsNewFile path created.0 = is_new_file {call = created.0} options same created.1 in
+    let session = known.in_ok-draft.field-0.session in
+    let filled : Filled session known.in_ok-bytes.field-0 =
+      subst (Filled session) known.as_slice.ensures.value
+        (rw known.in_ok-fill.is at known.fill.ensures.filled) in
+    let draft =
+      has_draft {𝓁} names path before_draft session created.0 two
+        (did_open errno before_draft _ created known.in_ok-draft.is) is_new filled in
+    let before_directory = progress run known.open-draft.io in
+    let opened = known.open-directory.ensures.io.0 in
+    let directory =
+      has_directory names before_directory opened.0 three opened.2
+        (is_open_at {call = opened.0} (known.from_bytes-parent_name.ensures.value ∙ paths.is_parent) opened.1)
+        (did_succeed errno before_directory _ opened known.in_ok-directory.is) in
+    record {
+      plain = tt;
+      io = (subst IsPath (sym same) paths.draft_fits, subst IsPath (sym given) paths.target_fits,
+          may_open names run known.open-directory.io _ (ap suc four)
+            λ call now is.
+              may_rename names path input draft directory call now
+                (is_rename_to {call = call} same (given ∙ paths.is_target) is));
+    }
+
+pub replace-rename-always {𝓁} : needs.replace-rename-always-goal {𝓁}
+replace-rename-always ghosts _ =
+    let Claim = AllExpected ghosts.names in within_claim (ghost_for Claim) Claim (means_it Claim)
+
+pub replace-rename-allowed {𝓁} : needs.replace-rename-allowed-goal {𝓁}
+replace-rename-allowed _ _ =
+    elim [ inl panics ↦ neither_panics panics | inr panics ↦ neither_panics panics ]
+
+pub replace-returns-in_err-rename {𝓁} : needs.replace-returns-in_err-rename-goal {𝓁}
+replace-returns-in_err-rename ghosts known =
+    let names = ghosts.names in
+    let path = known.args.path.now in
+    let paths = known.requires.plain.1 in
+    let run = known.this-call.ends in
+    let same = known.from_bytes-draft_name.ensures.value in
+    let options =
+      are_chosen known.new-options.ensures.value known.write.ensures.value
+        known.create_new.ensures.value known.end-value in
+    let two = one_later a_start known.stdin_session-input.ensures.io.1 known.requires.io in
+    let before = progress run known.stdin_session-input.io in
+    let created = known.open-draft.ensures.io.0 in
+    let three = one_later created.0 known.open-draft.ensures.io.1 two in
+    let four = one_later (known.open-directory.ensures.io.0).0 known.open-directory.ensures.io.1 three in
+    let rename = known.rename.ensures.io in
+    let five = one_later rename.call rename.is_next four in
+    let is_new : IsNewFile path created.0 = is_new_file {call = created.0} options same created.1 in
+    let made =
+      has_created names path before created.0 two created.2 is_new
+        (did_succeed errno before _ created known.in_ok-draft.is) in
+    let tried =
+      has_tried {𝓁} names path Failed (progress run known.open-directory.io) rename.call four
+        rename.is_over
+        (is_rename_to {call = rename.call} same
+          (known.from_bytes-target_name.ensures.value ∙ paths.is_target) rename.is)
+        (was_not_done rename.call.result rename.gives known.in_err-rename.is) in
+    record {
+      plain = tt;
+      io = gives_up names path (progress run known.rename.io) known.end-made (made, inr (five, tried));
+    }
+
+pub replace-sync_all-requires {𝓁} : needs.replace-sync_all-requires-goal {𝓁}
+replace-sync_all-requires ghosts known =
+    let names = ghosts.names in
+    let path = known.args.path.now in
+    let paths = known.requires.plain.1 in
+    let run = known.this-call.ends in
+    let two = one_later a_start known.stdin_session-input.ensures.io.1 known.requires.io in
+    let three = one_later (known.open-draft.ensures.io.0).0 known.open-draft.ensures.io.1 two in
+    let four = one_later (known.open-directory.ensures.io.0).0 known.open-directory.ensures.io.1 three in
+    let directory =
+      has_opened names (progress run known.open-draft.io) known.open-directory.ensures.io.0
+        (known.from_bytes-parent_name.ensures.value ∙ paths.is_parent) three known.in_ok-directory.is in
+    let rename = known.rename.ensures.io in
+    let renamed =
+      has_tried {𝓁} names path Succeeded (progress run known.open-directory.io) rename.call four
+        rename.is_over
+        (is_rename_to {call = rename.call} known.from_bytes-draft_name.ensures.value
+          (known.from_bytes-target_name.ensures.value ∙ paths.is_target) rename.is)
+        (was_done rename.call.result rename.gives known.in_ok-rename.is) in
+    expected names (ghost_for (AllExpected names)) (means_it (AllExpected names))
+      known.in_ok-directory.field-0.session _ (is_fourth directory)
+      (may_sync_directory names path directory renamed)
+
+-- Status 0 or 3. The drop at the end closes the directory, so its history is known for good.
+pub replace-returns {𝓁} : needs.replace-returns-goal {𝓁}
+replace-returns ghosts known =
+    let names = ghosts.names in
+    let path = known.args.path.now in
+    let paths = known.requires.plain.1 in
+    let run = known.this-call.ends in
+    let two = one_later a_start known.stdin_session-input.ensures.io.1 known.requires.io in
+    let three = one_later (known.open-draft.ensures.io.0).0 known.open-draft.ensures.io.1 two in
+    let four = one_later (known.open-directory.ensures.io.0).0 known.open-directory.ensures.io.1 three in
+    let directory =
+      has_opened names (progress run known.open-draft.io) known.open-directory.ensures.io.0
+        (known.from_bytes-parent_name.ensures.value ∙ paths.is_parent) three known.in_ok-directory.is in
+    let rename = known.rename.ensures.io in
+    let renamed =
+      has_tried {𝓁} names path Succeeded (progress run known.open-directory.io) rename.call four
+        rename.is_over
+        (is_rename_to {call = rename.call} known.from_bytes-draft_name.ensures.value
+          (known.from_bytes-target_name.ensures.value ∙ paths.is_target) rename.is)
+        (was_done rename.call.result rename.gives known.in_ok-rename.is) in
+    let sync = known.sync_all.ensures.value in
+    let last = progress run known.rename.io in
+    record {
+      plain = tt;
+      io = elim known.match-sync_all.branch [
+        | inl way ↦
+            finishes names path last way.value-is
+              (exits_synced names path sync.call directory renamed sync.is
+                (was_done sync.call.result sync.gives way.in-Ok.is) sync.made.is_logged)
+        | inr way ↦
+            finishes names path last way.value-is
+              (exits_unsynced {𝓁} names path sync.call directory renamed sync.is
+                (was_not_done sync.call.result sync.gives way.in-Err.is) sync.made
+                known.drop-directory.lower)
+      ];
+    }
+
+-- ---- `put_at`. The default tactic answers what `getrandom` requires: that the buffer has room.
+
+pub put_at-getrandom-got-always {𝓁} : needs.put_at-getrandom-got-always-goal {𝓁}
+put_at-getrandom-got-always ghosts known = asks_now {𝓁} ghosts.names _ known.io.old
+
+pub put_at-returns-then-got-ne16 {𝓁} : needs.put_at-returns-then-got-ne16-goal {𝓁}
+put_at-returns-then-got-ne16 ghosts known =
+    let asked = known.getrandom-got.ensures.io.0 in
+    record {
+      plain = tt;
+      io = settles_early ghosts.names (one_later asked.call asked.is_next known.requires.io);
+    }
+
+pub put_at-returns-then-not-is_path {𝓁} : needs.put_at-returns-then-not-is_path-goal {𝓁}
+put_at-returns-then-not-is_path ghosts known =
+    let asked = known.getrandom-got.ensures.io.0 in
+    record {
+      plain = tt;
+      io = settles_early ghosts.names (one_later asked.call asked.is_next known.requires.io);
+    }
+
+-- The names come from the arguments through two joins, and the digits from the random bytes.
+pub put_at-replace-requires {𝓁} : needs.put_at-replace-requires-goal {𝓁}
+put_at-replace-requires _ known =
+    let (asked, gave) = known.getrandom-got.ensures.io in
+    let is_parent = known.as_slice-parent.ensures.value ∙ known.requires.plain.0 in
+    let is_last = known.as_slice-last.ensures.value ∙ known.requires.plain.1 in
+    let is_target =
+      known.as_slice-target.ensures.value
+      ∙ known.join-target_path.ensures.value
+      ∙ λ i. joined (is_parent i) 47 (is_last i) in
+    let is_suffix = known.as_slice-suffix.ensures.value ∙ known.digits_of-digits.ensures.value in
+    let is_draft =
+      known.as_slice-path.ensures.value
+      ∙ known.join-draft_path.ensures.value
+      ∙ λ i. joined (is_target i) 46 (is_suffix i) in
+    record {
+      plain = (refl,
+          -- The call keeps the buffer's length.
+          are_paths {random = known.borrow-getrandom.new} is_parent is_target is_draft
+            (omega only (gave.1.0.0, length-replicate {A = ℕ} 16 0))
+            (known.is_path.ensures.value known.if-not-is_path.is));
+      io = one_later asked.call asked.is_next known.requires.io;
+    }
+
+pub put_at-replace-always {𝓁} : needs.put_at-replace-always-goal {𝓁}
+put_at-replace-always _ _ _ kept = kept
+
+pub put_at-returns-in-Ok {𝓁} : needs.put_at-returns-in-Ok-goal {𝓁}
+put_at-returns-in-Ok ghosts known = record {
+  plain = tt;
+  io = λ log last.
+      exits_ok {𝓁} ghosts.names known.as_slice-path.result.now log last known.replace.ensures.io
+        known.in-Ok.is;
+}
+
+pub put_at-returns-then-not-made {𝓁} : needs.put_at-returns-then-not-made-goal {𝓁}
+put_at-returns-then-not-made ghosts known = record {
+  plain = tt;
+  io = λ log last.
+      exits_unmade {𝓁} ghosts.names known.as_slice-path.result.now log last known.replace.ensures.io
+        known.in-Err.is known.if-not-made.is;
+}
+
+pub put_at-remove-requires {𝓁} : needs.put_at-remove-requires-goal {𝓁}
+put_at-remove-requires ghosts known =
+    let names = ghosts.names in
+    let path = known.as_slice-path.result.now in
+    let run = known.this-call.ends in
+    let same = known.from_bytes-draft_name.ensures.value in
+    let left =
+      left_behind names path (progress run known.replace.io) known.replace.ensures.io known.in-Err.is
+        known.if-not-made.is in
+    record {
+      plain = tt;
+      io = (subst IsPath (sym same) (known.is_path.ensures.value known.if-not-is_path.is),
+          removing names path run known.replace.io same left);
+    }
+
+pub put_at-remove-always {𝓁} : needs.put_at-remove-always-goal {𝓁}
+put_at-remove-always ghosts _ =
+    let Claim = AllExpected ghosts.names in within_claim (ghost_for Claim) Claim (means_it Claim)
+
+pub put_at-remove-allowed {𝓁} : needs.put_at-remove-allowed-goal {𝓁}
+put_at-remove-allowed _ _ = neither_panics
+
+-- It asked to remove the draft, and the status is 1 whatever the answer was.
+pub put_at-returns {𝓁} : needs.put_at-returns-goal {𝓁}
+put_at-returns ghosts known = record {
+  plain = tt;
+  io = λ log last.
+      exits_removed {𝓁} ghosts.names known.as_slice-path.result.now log last known.replace.ensures.io
+        known.in-Err.is known.if-not-made.is known.from_bytes-draft_name.ensures.value
+        known.remove.ensures.io;
+}
+
+-- ---- `run`
+
+pub run-put_at-requires {𝓁} : needs.run-put_at-requires-goal {𝓁}
+run-put_at-requires known = record { plain = (refl, refl); io = known.requires.io }
+
+pub run-put_at-always {𝓁} : needs.run-put_at-always-goal {𝓁}
+run-put_at-always _ _ kept = kept
+
+pub run-returns {𝓁} : needs.run-returns-goal {𝓁}
+run-returns known = record { plain = tt; io = known.put_at.ensures.io }
+
+-- ---- `main`. Its claim is about `names_in` of its arguments, and `parse` found just that.
+
+pub main-write-always {𝓁} : needs.main-write-always-goal {𝓁}
+main-write-always known step own =
+    let none_ =
+      ap names_in (sym known.args-arguments.ensures.value)
+      ∙ (rw known.in-None.is at known.parse-names.ensures.value) in
+    rw none_ (tells_now {𝓁} _ _ step own)
+
+pub main-returns-else-parse {𝓁} : needs.main-returns-else-parse-goal {𝓁}
+main-returns-else-parse known log _ =
+    let none_ =
+      ap names_in (sym known.args-arguments.ensures.value)
+      ∙ (rw known.in-None.is at known.parse-names.ensures.value) in
+    record { plain = tt; io = subst (λ names. Exits names 2 log) (sym none_) refl }
+
+pub main-run-requires {𝓁} : needs.main-run-requires-goal {𝓁}
+main-run-requires _ = record { plain = tt; io = refl }
+
+pub main-run-always {𝓁} : needs.main-run-always-goal {𝓁}
+main-run-always known _ kept =
+    let are_names =
+      ap names_in (sym known.args-arguments.ensures.value)
+      ∙ (rw known.in-Some.is at known.parse-names.ensures.value) in
+    rw are_names kept
+
+pub main-returns {𝓁} : needs.main-returns-goal {𝓁}
+main-returns known log last =
+    let are_names =
+      ap names_in (sym known.args-arguments.ensures.value)
+      ∙ (rw known.in-Some.is at known.parse-names.ensures.value) in
+    let its_end =
+      subst (λ names. MayEndAs (Kept (Allowed names)) known.this-call.ends known.run.io log) are_names
+        last in
+    record {
+      plain = tt;
+      io =
+          subst (λ names. Exits names known.run.result log) (sym are_names)
+            (known.run.ensures.io log its_end);
+    }

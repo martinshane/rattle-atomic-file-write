@@ -1,0 +1,291 @@
+//! put DIR NAME
+//!
+//! Replaces the file NAME in the directory DIR with all of its standard input. It writes and syncs a draft beside the
+//! file first, and then renames that. The draft's name is NAME, a dot and 16 random hexadecimal digits.
+//!
+//! - Status 0: the draft was renamed, and then the directory was synced.
+//! - Status 3: the draft was renamed, but that last sync failed. So a crash may still undo the rename.
+//! - Status 1: no rename succeeded. If it had made a draft, then it also tried to remove that.
+//! - Status 2: this isn't how to call it, and it has touched no file. It takes just those two arguments. NAME can't be
+//!   empty, `.` or `..`, or have a slash. DIR can't be empty, since the file would then be in the root directory.
+//!
+//! Only for status 2 does it write to standard error. It has no options, so a leading dash means nothing.
+//!
+//! Before using it:
+//!
+//! - A producer that dies looks like the end of the input. So `cmd | put DIR NAME` can install a part of its output, or
+//!   an empty file. Use `cmd > file && put DIR NAME < file` if that matters.
+//! - The new file has the default mode, 0666 less the umask, whatever the old one had. If the old one is a link, then
+//!   that is replaced, and not what it points to.
+//! - Runs at the same time use drafts of their own, and the last rename wins.
+//! - It removes only a draft that it made. One that is left by a crash, or by a removal that failed, stops no later run,
+//!   but it stays until someone deletes it.
+//! - The draft's name is 17 bytes longer than NAME. So where a name can have 255 bytes, NAME can have 238.
+//! - A remote file system may rename and still answer with an error. Then the status is 1, though the file is new.
+
+#![never_panics]
+
+use std::env::{self, Args};
+use std::ffi::RefOsStr;
+use std::fs::logged::Logged;
+use std::fs::{File, OpenOptions};
+use std::io::{self, ErrorKind, StdinSession};
+use std::os::linux;
+
+/// 1 GiB. This only bounds the memory that it uses, and no proof needs it.
+const LIMIT: usize = 0x4000_0000;
+
+// ---- The command line
+
+/// Whether it is empty, `.` or `..`.
+fn is_dots(name: &[u8]) -> bool
+    ensures { result ≡ specs.is_dots name.now }
+{
+    if name.len() > 2 {
+        return false;
+    }
+    let mut rest = name;
+    while let [first, others @ ..] = rest {
+        if *first != b'.' {
+            return false;
+        }
+        rest = others;
+    }
+    true
+}
+
+/// Whether a file in a directory can have this name.
+fn is_name(name: &[u8]) -> bool
+    ensures { result ≡ specs.is_name name.now }
+{
+    let mut rest = name;
+    while let [first, others @ ..] = rest {
+        if *first == b'/' {
+            return false;
+        }
+        if *first == 0 {
+            return false;
+        }
+        rest = others;
+    }
+    !is_dots(name)
+}
+
+/// DIR and NAME, or `None` if this isn't how to call it.
+fn parse(mut arguments: Args) -> Option<(Vec<u8>, Vec<u8>)>
+    ensures { specs.Parsed result arguments }
+{
+    let _program = arguments.next_bytes()?;
+    let directory = arguments.next_bytes()?;
+    let name = arguments.next_bytes()?;
+    let None = arguments.next_bytes() else {
+        return None;
+    };
+    if directory.len() == 0 {
+        return None;
+    }
+    if !is_name(name) {
+        return None;
+    }
+    let own_directory = directory.to_vec();
+    let own_name = name.to_vec();
+    Some((own_directory, own_name))
+}
+
+// ---- Paths
+
+/// Whether Linux takes it as a path. This is `is_path` of Rattle's own tests/programs/cp/named (Apache-2.0).
+fn is_path(text: &[u8]) -> bool
+    ensures { result ≡ true → specs.IsPath text.now }
+{
+    let mut rest = text;
+    while let [first, others @ ..] = rest {
+        if *first == 0 {
+            return false;
+        }
+        rest = others;
+    }
+    text.len() < 4096
+}
+
+/// `start`, this byte and then `rest`.
+fn join(start: &[u8], byte: u8, rest: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.joined start.now byte rest.now }
+{
+    let mut path = Vec::new();
+    path.extend_from_bytes(start);
+    path.push(byte);
+    path.extend_from_bytes(rest);
+    path
+}
+
+fn digit(x: u8) -> u8
+    requires { x < 16 }
+    ensures { result ≡ specs.hex_digit x }
+{
+    if x < 10 { 48 + x } else { 87 + x }
+}
+
+/// A lowercase hexadecimal digit for each byte, from its low four bits.
+fn digits_of(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.hex [] bytes.now }
+{
+    let mut digits = Vec::new();
+    for &byte in bytes {
+        digits.push(digit(byte % 16));
+    }
+    digits
+}
+
+// ---- The input and the draft
+
+/// Reads to the end. It gives up after any error, or past `LIMIT`.
+fn read_all(input: &mut StdinSession) -> io::Result<Vec<u8>>
+    requires claim { specs.IsClaim StdinSession-ghosts.allows }
+    requires started { specs.JustStarted input.old }
+    ensures stays { specs.IsSame input.old input.new }
+    ensures gathered { specs.Gathered result input.new }
+{
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let count = input.read(&mut buffer)?;
+        if count == 0 {
+            return Ok(bytes);
+        }
+        bytes.extend_from_slice(buffer.split_at(count).0);
+        let size = bytes.len();
+        if size > LIMIT {
+            return Err(io::Error::from(ErrorKind::FileTooLarge));
+        }
+    }
+}
+
+/// A write may take only some of the bytes. One that takes none is an error, or this could run forever.
+fn write_all(draft: &mut File, mut bytes: &[u8]) -> io::Result<()>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    requires created { specs.JustCreated draft.old bytes.now }
+    ensures stays { specs.IsSame draft.old.session draft.new.session }
+    ensures sent { specs.IfOk result (specs.HasSent (specs.opening_of draft.old) draft.new bytes.now []) }
+{
+    while bytes.len() > 0 {
+        let written = draft.write(bytes)?;
+        if written == 0 {
+            return Err(io::Error::from(ErrorKind::WriteZero));
+        }
+        bytes = bytes.split_at(written).1;
+    }
+    Ok(())
+}
+
+/// Writes, syncs once and closes. After a failed sync, a second one could succeed though the bytes are lost.
+fn fill(mut draft: File, bytes: &[u8]) -> io::Result<()>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    requires created { specs.JustCreated draft bytes.now }
+    ensures filled { specs.IfOk result (specs.Filled draft.session bytes.now) }
+{
+    write_all(&mut draft, bytes)?;
+    Logged::sync_all(&mut draft)?;
+    draft.close()?;
+    Ok(())
+}
+
+// ---- The file
+
+/// `path` is the draft's. Each `?` drops the files that are open, which closes them. An error means that no rename
+/// succeeded, and `made` then says whether there is a draft to remove.
+fn replace(parent: &[u8], target: &[u8], path: &[u8], made: &mut bool) -> io::Result<u8>
+    ghost names: { specs.Names }
+    requires { (made.old ≡ false) × specs.ArePaths names parent.now target.now path.now }
+    requires io { length io.old ≡ 1 }
+    always io { specs.Kept (specs.AllExpected names) io.log }
+    ensures io { specs.Finished names path.now result made.new (specs.progress this-call.ends io.new) }
+{
+    // No file exists until the input has ended. So a failed read leaves nothing behind.
+    let mut input = io::stdin_session();
+    let bytes = read_all(&mut input)?;
+    input.end();
+
+    // It never uses a file that is there already, and doesn't try another name.
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    let draft_name = RefOsStr::from_bytes(path);
+    let draft = options.open(draft_name)?;
+    *made = true;
+
+    // If the directory can't be opened, the target is still as it was.
+    let parent_name = RefOsStr::from_bytes(parent);
+    let mut directory = File::open(parent_name)?;
+
+    fill(draft, bytes.as_slice())?;
+    let target_name = RefOsStr::from_bytes(target);
+    File::rename(draft_name, target_name)?;
+    match Logged::sync_all(&mut directory) {
+        Ok(()) => Ok(0),
+        Err(_) => Ok(3),
+    }
+}
+
+/// A `File`'s ghost can depend on this function's ghosts, but not on its arguments.
+fn put_at(directory: Vec<u8>, name: Vec<u8>) -> u8
+    ghost names: { specs.Names }
+    requires { (directory ≡ names.directory) × (name ≡ names.name) }
+    requires io { length io.old ≡ 0 }
+    always io { specs.Kept (specs.AllExpected names) io.log }
+    ensures io { specs.Settles names result this-call.ends io.new }
+{
+    let parent = directory.as_slice();
+    let last = name.as_slice();
+    let target_path = join(parent, b'/', last);
+    let target = target_path.as_slice();
+
+    // Linux gives all of so few bytes, or an error. If it didn't fill them, every run would try the same draft.
+    let mut random = [0; 16];
+    let got = linux::getrandom(&mut random, 0);
+    if got != 16 {
+        return 1;
+    }
+    let digits = digits_of(&random);
+    let suffix = digits.as_slice();
+    let draft_path = join(target, b'.', suffix);
+    let path = draft_path.as_slice();
+    if !is_path(path) {
+        return 1;
+    }
+
+    let mut made = false;
+    if let Ok(status) = replace(parent, target, path, &mut made) {
+        return status;
+    }
+    // Someone else's draft isn't its own to remove.
+    if !made {
+        return 1;
+    }
+    // If this fails, the draft stays. The status is the same, since still nothing was renamed.
+    let draft_name = RefOsStr::from_bytes(path);
+    let _ = File::remove(draft_name);
+    1
+}
+
+/// Its proof picks `names`, from arguments that it owns.
+fn run(directory: Vec<u8>, name: Vec<u8>) -> u8
+    requires io { length io.old ≡ 0 }
+    always io { specs.Kept (specs.AllExpected (specs.named directory name)) io.log }
+    ensures io { specs.Settles (specs.named directory name) result this-call.ends io.new }
+{
+    put_at(directory, name)
+}
+
+#[never_panics]
+fn main() -> u8
+    always io { specs.Kept (specs.Allowed (specs.names_in this-call.inputs.arguments)) io.log }
+    ensures io { specs.Exits (specs.names_in this-call.inputs.arguments) result io.log }
+{
+    let arguments = env::args();
+    let Some(names) = parse(arguments) else {
+        // The answer doesn't matter. No file is open, so this can't reach one, even if standard error was closed.
+        let _ = linux::write(2, b"usage: put DIR NAME\n");
+        return 2;
+    };
+    run(names.0, names.1)
+}

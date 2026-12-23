@@ -1,0 +1,9 @@
+module(name = "rattle_put")
+
+bazel_dep(name = "rattle")
+
+# The upstream checkout is a sibling of the project's build directory.
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)

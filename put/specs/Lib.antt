@@ -1,0 +1,13 @@
+-- What `put` claims of its system calls. A reader of the verdict needs only this module and what it imports.
+pub mod Claim
+-- What its functions know on the way.
+pub mod Steps
+pub from Rattle.put.specs.Claim use
+    AllExpected, Allowed, Exits, Names, is_dots, is_name, named, names_in
+pub from Rattle.put.specs.Steps use
+    ArePaths, Filled, Finished, Gathered, HasSent, IfOk, IsClaim, JustCreated, JustStarted, Parsed, Settles,
+    hex, joined, opening_of
+pub from Rattle.std.specs.Lemmas.Fs use IsSame
+pub from Rattle.std.specs.System.Files use Kept
+pub from Rattle.std.specs.System.Fs.Clauses use IsPath, progress
+pub from Rattle.std.specs.System.Net use hex_digit

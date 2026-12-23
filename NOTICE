@@ -1,0 +1,16 @@
+Atomic file writes in Rattle
+Copyright 2026 Shane Martin
+
+The function is_path in put/src/main.rt is from Rattle's
+tests/programs/cp/named. Parts of put/proofs follow the proofs of its cp
+programs, and have been modified.
+
+Rattle
+Copyright 2026 Anthropic PBC
+This product includes software developed at Anthropic PBC.
+https://github.com/anthropics/rattle
+Revision 3237c1496bb7566637d2bacf51c67d8c984d4e56
+Apache License, Version 2.0. See LICENSE.
+
+This project is independent of Anthropic. The compiler image is a separate
+build dependency, with its own notices, and isn't part of this source tree.

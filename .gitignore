@@ -1,0 +1,14 @@
+# Local collaboration and build evidence.
+/.collab/
+/.local/
+/HANDOFF.md
+
+# Bazel convenience symlinks.
+/bazel-*
+
+# The built program, as README.md makes it.
+/put-linux
+
+# Python.
+__pycache__/
+*.py[cod]

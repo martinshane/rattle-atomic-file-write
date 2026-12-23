@@ -1,0 +1,207 @@
+-- Facts about names and paths. None of this is about calls.
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.put.specs.Claim use
+    Names, has_only, is_digit, is_dots, is_name, lacks, named, names_in, target_of
+from Rattle.put.specs.Steps use ArePaths, hex, joined
+from Rattle.std.specs.Lemmas.Io use append_assoc, append_nothing
+from Rattle.std.specs.System.Fs.Clauses use IsPath
+from Rattle.std.specs.System.Net use hex_digit
+from RattleGenerated.Prelude use None, Some
+from RattleLanguage.Options use all
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use length, length-append
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Booleans
+
+halves : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+halves true _ e = (refl, e)
+halves false _ e = absurd (cc only e)
+
+or_true : (b : Bool) → (b || true) ≡ true
+or_true true = refl
+or_true false = refl
+
+and_false : (b : Bool) → (b && false) ≡ false
+and_false true = refl
+and_false false = refl
+
+pub alike : (a b : ℕ) → a ≡ b → eqb a b ≡ true
+alike a b = (eqb-eq-true_iff a b).1
+
+pub unlike : (a b : ℕ) → ¬ (a ≡ b) → eqb a b ≡ false
+unlike a b = (eqb-eq-false_iff a b).1
+
+-- ---- Loops that look at one byte after another. `whole` is all of them, and `rest` those that are left.
+
+pub goes_on : {whole rest others : List ℕ} {first : ℕ} (test : ℕ → Bool)
+    → all test rest ≡ all test whole
+    → rest ≡ first ∷ others
+    → test first ≡ true
+    → all test others ≡ all test whole
+goes_on {others} test so_far split passes =
+    (λ i. sym passes i && all test others) ∙ sym (ap (all test) split) ∙ so_far
+
+pub stops : {whole rest others : List ℕ} {first : ℕ} (test : ℕ → Bool)
+    → all test rest ≡ all test whole
+    → rest ≡ first ∷ others
+    → test first ≡ false
+    → false ≡ all test whole
+stops {others} test so_far split fails =
+    (λ i. sym fails i && all test others) ∙ sym (ap (all test) split) ∙ so_far
+
+pub ends : {whole rest : List ℕ} (test : ℕ → Bool)
+    → all test rest ≡ all test whole
+    → rest ≡ []
+    → true ≡ all test whole
+ends test so_far is_empty = sym (ap (all test) is_empty) ∙ so_far
+
+-- ---- NAME, from what the loops find
+
+pub too_long : (name : List ℕ) → 2 < length name → false ≡ is_dots name
+too_long name long =
+    let over : ltb (length name) 3 ≡ false = (ltb-eq-false_iff (length name) 3).1 (omega only long) in
+    λ i. sym over i && has_only 46 name
+
+pub has_another : (name : List ℕ) → false ≡ has_only 46 name → false ≡ is_dots name
+has_another name other =
+    sym (and_false (ltb (length name) 3)) ∙ λ i. ltb (length name) 3 && other i
+
+pub all_dots : (name : List ℕ) → length name ≤ 2 → true ≡ has_only 46 name → true ≡ is_dots name
+all_dots name short only_dots =
+    let under : ltb (length name) 3 ≡ true = (ltb-eq-true_iff (length name) 3).1 (omega only short) in
+    λ i. sym under i && only_dots i
+
+pub has_slash : (name : List ℕ) → false ≡ lacks 47 name → false ≡ is_name name
+has_slash name slash = λ i. slash i && (lacks 0 name && not (is_dots name))
+
+pub has_zero : (name : List ℕ) → false ≡ lacks 0 name → false ≡ is_name name
+has_zero name zero =
+    sym (and_false (lacks 47 name)) ∙ λ i. lacks 47 name && (zero i && not (is_dots name))
+
+pub has_neither : {answer : Bool} (name : List ℕ)
+    → true ≡ lacks 47 name
+    → true ≡ lacks 0 name
+    → answer ≡ is_dots name
+    → not answer ≡ is_name name
+has_neither _ no_slash no_zero is_answer = λ i. no_slash i && (no_zero i && not (is_answer i))
+
+-- ---- The command line
+
+-- Each call took the first of those that were left, and in the end none was.
+pub just_three : {arguments first second third : List (List ℕ)} {program directory name : List ℕ}
+    → arguments ≡ program ∷ first
+    → first ≡ directory ∷ second
+    → second ≡ name ∷ third
+    → third ≡ []
+    → arguments ≡ program ∷ directory ∷ name ∷ []
+just_three {program} {directory} {name} one two three none_ =
+    one
+    ∙ (λ i. program ∷ two i)
+    ∙ (λ i. program ∷ directory ∷ three i)
+    ∙ λ i. program ∷ directory ∷ name ∷ none_ i
+
+not_none : (bytes : List ℕ) → 0 < length bytes → eqb (length bytes) 0 ≡ false
+not_none bytes some_ = unlike (length bytes) 0 λ none_. omega only (some_, none_)
+
+pub has_names : {arguments : List (List ℕ)} {program directory name : List ℕ}
+    → arguments ≡ program ∷ directory ∷ name ∷ []
+    → 0 < length directory
+    → is_name name ≡ true
+    → names_in arguments ≡ Some (named directory name)
+has_names {directory} {name} are_three some_ good =
+    ap names_in are_three
+    ∙ λ i. cond (not (not_none directory some_ i) && good i) (Some (named directory name)) None
+
+pub has_no_directory : {arguments : List (List ℕ)} {program directory name : List ℕ}
+    → arguments ≡ program ∷ directory ∷ name ∷ []
+    → length directory ≡ 0
+    → names_in arguments ≡ None
+has_no_directory {directory} {name} are_three none_ =
+    ap names_in are_three
+    ∙ λ i.
+        cond (not (alike (length directory) 0 none_ i) && is_name name) (Some (named directory name))
+          None
+
+pub has_no_name : {arguments : List (List ℕ)} {program directory name : List ℕ}
+    → arguments ≡ program ∷ directory ∷ name ∷ []
+    → 0 < length directory
+    → is_name name ≡ false
+    → names_in arguments ≡ None
+has_no_name {directory} {name} are_three some_ bad =
+    ap names_in are_three
+    ∙ λ i. cond (not (not_none directory some_ i) && bad i) (Some (named directory name)) None
+
+-- ---- The draft's digits
+
+is_hex : (n : ℕ) → n < 16 → is_digit (hex_digit n) ≡ true
+is_hex n small = by_size (ltb n 10) refl
+  where
+    by_size : (is_low : Bool)
+        → ltb n 10 ≡ is_low
+        → is_digit (cond is_low (48 + n) (87 + n)) ≡ true
+    by_size true low =
+        let under : n < 10 = (ltb-eq-true_iff n 10).0 low in
+        let from_0 : ltb 47 (48 + n) ≡ true = (ltb-eq-true_iff 47 (48 + n)).1 omega in
+        let to_9 : ltb (48 + n) 58 ≡ true = (ltb-eq-true_iff (48 + n) 58).1 (omega only under) in
+        λ i. (from_0 i && to_9 i) || (ltb 96 (48 + n) && ltb (48 + n) 103)
+    by_size false high =
+        let over : 10 ≤ n = (ltb-eq-false_iff n 10).0 high in
+        let from_a : ltb 96 (87 + n) ≡ true = (ltb-eq-true_iff 96 (87 + n)).1 (omega only over) in
+        let to_f : ltb (87 + n) 103 ≡ true = (ltb-eq-true_iff (87 + n) 103).1 (omega only small) in
+        (λ i. (ltb 47 (87 + n) && ltb (87 + n) 58) || (from_a i && to_f i))
+        ∙ or_true (ltb 47 (87 + n) && ltb (87 + n) 58)
+
+-- `hex` adds one for each byte.
+digits_from : (out bytes : List ℕ)
+    → (digits : List ℕ) × (out ++ digits ≡ hex out bytes)
+      × (length digits ≡ length bytes)
+      × (all is_digit digits ≡ true)
+digits_from out [] = ([], append_nothing out, refl, refl)
+digits_from out (byte ∷ rest) =
+    let digit = hex_digit (byte % 16) in
+    let small : byte % 16 < 16 = omega in
+    let (digits, whole, as_many, are_digits) = digits_from (out ++ [ digit ]) rest in
+    (digit ∷ digits, sym (append_assoc out [ digit ] digits) ∙ whole, ap suc as_many,
+      λ i. is_hex (byte % 16) small i && are_digits i)
+
+-- ---- The paths
+
+starts_well : (start rest : List ℕ) → all (ltb 0) (start ++ rest) ≡ true → all (ltb 0) start ≡ true
+starts_well [] _ _ = refl
+starts_well (byte ∷ start) rest fine =
+    let (first, others) = halves (ltb 0 byte) (all (ltb 0) (start ++ rest)) fine in
+    λ i. first i && starts_well start rest others i
+
+start_fits : (start rest : List ℕ) → IsPath (start ++ rest) → IsPath start
+start_fits start rest (fine, short) =
+    (starts_well start rest fine, omega only (short, length-append start rest))
+
+-- The draft's path is the longest, so only that one is checked.
+pub are_paths : {names : Names} {parent target draft random : List ℕ}
+    → parent ≡ names.directory
+    → target ≡ target_of names
+    → draft ≡ joined (target_of names) 46 (hex [] random)
+    → length random ≡ 16
+    → IsPath draft
+    → ArePaths names parent target draft
+are_paths {names} {draft} {random} is_parent is_target is_draft sixteen fits =
+    let (digits, whole, as_many, are_digits) = digits_from [] random in
+    let made : joined (target_of names) 46 digits ≡ draft =
+      (λ i. joined (target_of names) 46 (whole i)) ∙ sym is_draft in
+    let target_there : IsPath (target_of names) =
+      start_fits (target_of names) [ 46 ]
+        (start_fits (target_of names ++ [ 46 ]) digits (subst IsPath (sym made) fits)) in
+    let parent_there : IsPath names.directory =
+      start_fits names.directory [ 47 ]
+        (start_fits (names.directory ++ [ 47 ]) names.name target_there) in
+    record {
+      is_parent = is_parent;
+      is_target = is_target;
+      is_draft = (digits, made, as_many ∙ sixteen, are_digits);
+      parent_fits = subst IsPath (sym is_parent) parent_there;
+      target_fits = subst IsPath (sym is_target) target_there;
+      draft_fits = fits;
+    }

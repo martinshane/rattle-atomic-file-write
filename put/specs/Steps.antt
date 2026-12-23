@@ -1,0 +1,134 @@
+-- What the program's functions know between its calls. The verdict mentions none of this.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌
+from Rattle.put.specs.Claim use
+    AllExpected, Exits, Failed, IsAtEnd, IsDraftOf, IsFilled, IsGoodRead, IsGoodWrite, IsNewFile, Names,
+    TriedToRename, WasCreated, did, is_creation, named, names_in, target_of
+from Rattle.std.specs.Lemmas.Fs use Means
+from Rattle.std.specs.System.Files use Kept, WithFiles
+from Rattle.std.specs.System.Fs.Clauses use AreAll, Ghost, IsOver, IsPath, OpenFile, Progress
+from Rattle.std.specs.System.Io use bytes_in, bytes_out
+from Rattle.std.specs.System.Net use hex_digit
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Known use MayBe, MayEndAs, Run, Session
+from RattleDescriptions.Io.Sessions use Log, a_start, history
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleIntegers.Integer use pos
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub IfOk : {A E : Type 0} → Result A E → (Success : Type 0) → Type 0
+IfOk (Ok _) Success = Success
+IfOk (Err _) _ = Unit {0}
+
+-- ---- The command line and the paths
+
+-- It found just what the claim is about.
+abbrev pub Parsed : Option (List ℕ × List ℕ) → (arguments : List (List ℕ)) → Type 0
+Parsed (Some found) arguments = names_in arguments ≡ Some (named found.0 found.1)
+Parsed None arguments = names_in arguments ≡ None
+
+abbrev pub joined : (start : List ℕ) (byte : ℕ) (rest : List ℕ) → List ℕ
+joined start byte rest = (start ++ [ byte ]) ++ rest
+
+-- After `out`, a digit from the low four bits of each byte.
+abbrev pub hex : (out bytes : List ℕ) → List ℕ
+hex out [] = out
+hex out (byte ∷ rest) = hex (out ++ [ hex_digit (byte % 16) ]) rest
+
+-- The paths that `replace` is given are those of these names.
+pub record ArePaths (names : Names) (parent target draft : List ℕ) : Type 0 where
+  pub is_parent : parent ≡ names.directory
+  pub is_target : target ≡ target_of names
+  pub is_draft : IsDraftOf (target_of names) draft
+  pub parent_fits : IsPath parent
+  pub target_fits : IsPath target
+  pub draft_fits : IsPath draft
+
+-- ---- The claim, as the types of files and sessions take it
+
+-- Reading, writing and syncing are allowed whatever the names are, so the functions that do that needn't know them.
+abbrev pub IsClaim {κ} : Ghost {κ} → Type κ
+IsClaim ghost = (names : Names) × Means ghost (AllExpected names)
+
+-- ---- Standard input
+
+abbrev pub JustStarted : Session → Type 0
+JustStarted input = (input.id ≡ 2) × (input.calls ≡ [ a_start ])
+
+-- Every read so far was good, and these are the bytes that they gave.
+pub record HasGathered (input : Session) (bytes : List ℕ) : Type 0 where
+  pub before : List Exchange
+  pub are_all : a_start ∷ before ≡ input.calls
+  pub are_reads : AreAll IsGoodRead before
+  pub gave : bytes_in 0 input.calls ≡ bytes
+
+abbrev pub HasAll : (input : Session) (bytes : List ℕ) → Type 0
+HasAll input bytes = IsAtEnd input.calls × (bytes_in 0 input.calls ≡ bytes)
+
+abbrev pub Gathered : {E : Type 0} → Result (List ℕ) E → Session → Type 0
+Gathered (Ok bytes) input = HasAll input bytes
+Gathered (Err _) _ = Unit {0}
+
+-- ---- The draft
+
+abbrev pub first_call : List Exchange → Exchange
+first_call [] = a_start
+first_call (call ∷ _) = call
+
+abbrev pub opening_of : OpenFile → Exchange
+opening_of draft = first_call draft.session.calls
+
+-- So far it was opened by this call and written to. Every write was good, and they sent all of the bytes but those that
+-- wait.
+pub record HasSent (opening : Exchange) (draft : OpenFile) (bytes waiting : List ℕ) : Type 0 where
+  pub written : List Exchange
+  pub are_all : opening ∷ written ≡ draft.session.calls
+  pub numbered : opening.result ≡ pos draft.descriptor
+  pub are_writes : AreAll (IsGoodWrite draft.descriptor) written
+  pub sent : bytes_out draft.descriptor written ++ waiting ≡ bytes
+
+abbrev pub JustCreated : (draft : OpenFile) (bytes : List ℕ) → Type 0
+JustCreated draft bytes = (draft.session.id ≡ 3) × HasSent (opening_of draft) draft bytes bytes
+
+-- It is closed, so these are its calls for good. `fill` isn't told the path, but its caller knows how the file was
+-- opened.
+abbrev pub Filled : (draft : Session) (bytes : List ℕ) → Type 0
+Filled draft bytes =
+    (calls : List Exchange) × IsOver (record draft { calls = calls })
+    × ((path : List ℕ) → IsNewFile path (first_call draft.calls) → IsFilled path bytes calls)
+
+-- ---- What `replace` leaves
+
+-- It holds of every log that this run may have from now on, if that keeps the claim.
+abbrev pub FromNowOn : Names → Run → (Fact : Log → Type 0) → Type 0
+FromNowOn names run Fact = (now : Log) → MayBe run now → WithFiles (AllExpected names) now → Fact now
+
+-- It gave up before it tried to create the draft, or it couldn't.
+abbrev pub MadeNoDraft : Names → Progress → Type 0
+MadeNoDraft names dir =
+    (dir.opened < 3)
+    ⊎ ((dir.opened ≡ 3) × FromNowOn names dir.run λ now. did is_creation 3 now ≡ false)
+
+-- It created the draft and didn't rename it. Either it never tried to, or that failed.
+abbrev pub LeftDraft : Names → (path : List ℕ) → Progress → Type 0
+LeftDraft names path dir =
+    FromNowOn names dir.run (λ now. WasCreated path (history 3 now))
+    × ((dir.opened ≡ 4)
+      ⊎ ((dir.opened ≡ 5)
+        × FromNowOn names dir.run λ now. TriedToRename names path Failed (history 5 now)))
+
+abbrev pub Finished :
+    {E : Type 0} → Names → (path : List ℕ) → Result ℕ E → (made : Bool) → Progress → Type 0
+Finished names _ (Ok status) _ dir = FromNowOn names dir.run (Exits (Some names) status)
+Finished names path (Err _) true dir = LeftDraft names path dir
+Finished names _ (Err _) false dir = MadeNoDraft names dir
+
+-- ---- What `main` needs
+
+-- If the run ends with no more calls of its own, then this is the right status for its log.
+abbrev pub Settles : Names → (status : ℕ) → Run → (own : List Exchange) → Type 0
+Settles names status run own =
+    (log : Log) → MayEndAs (Kept (AllExpected names)) run own log → Exits (Some names) status log

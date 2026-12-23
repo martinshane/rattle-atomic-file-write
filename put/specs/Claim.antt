@@ -1,0 +1,268 @@
+-- What `put DIR NAME` may do after every call that completes, and what its exit status means.
+--
+-- Both depend on `names_in` of its own arguments. If these aren't one directory and one name, then it only writes to
+-- standard error, and its status is 2. Otherwise its status is never 2, and the rest of this is about that case.
+--
+-- The target is DIR/NAME. It has been named only by one rename, of a draft whose calls were just its creation, writes of
+-- all the input, a sync and a close, which all succeeded. Nothing was removed but a draft that this program made and
+-- hadn't renamed. `Exits` says what each exit status means.
+--
+-- Session 0 asks for random bytes. A session's number is its place among the program's own calls, and that is the first
+-- of them. So 2 reads standard input, 3 is the draft, 4 the directory and 5 the rename. A removal is session 5 if no
+-- rename was tried, and 6 if one failed. A verdict allows any way to share the calls out, so each constructor says which
+-- session it is for.
+--
+-- This doesn't say that the program ever ends, what a draft holds before the rename, or that a kernel or a disk keeps
+-- what it has synced. It says what a draft's name looks like, but not that this is random or made from the bytes that it
+-- asked for. All that it knows of a rename is the answer, and a remote file system may rename and still answer with an
+-- error. A removal goes by the path, so it also assumes that no one else has replaced the draft meanwhile.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.String use String
+from Rattle.std.specs.System.Fs.Clauses use
+    AreAll, IsAnyRead, IsAnyWrite, IsClose, IsOpen, IsOpenWith, IsRead, IsStart
+from Rattle.std.specs.System.Fs.Control use IsSync
+from Rattle.std.specs.System.Fs.Paths use IsRemoval, IsRename
+from Rattle.std.specs.System.Io use bytes_in, bytes_out
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Sessions use Log, a_start, history, no_calls, then_call
+from RattleGenerated.Prelude use None, Option, Some
+from RattleGuarantees.Calls use is_named
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Options use all, any
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ---- What the command line asks for
+
+pub record Names : Type 0 where
+  pub directory : List ℕ
+  pub name : List ℕ
+
+abbrev pub named : (directory name : List ℕ) → Names
+named directory name = record { directory = directory; name = name }
+
+abbrev pub lacks : (byte : ℕ) → List ℕ → Bool
+lacks byte = all λ (other : ℕ). not (eqb other byte)
+
+abbrev pub has_only : (byte : ℕ) → List ℕ → Bool
+has_only byte = all λ (other : ℕ). eqb other byte
+
+-- It is empty, "." or "..".
+abbrev pub is_dots : List ℕ → Bool
+is_dots name = ltb (length name) 3 && has_only 46 name
+
+-- It has no slash and no zero byte, and isn't one of those. With a slash, the target would be in another directory than
+-- the one that is synced.
+abbrev pub is_name : List ℕ → Bool
+is_name name = lacks 47 name && (lacks 0 name && not (is_dots name))
+
+-- The first argument is the program's own path. Just two must follow it, and DIR can't be empty.
+abbrev pub names_in : (arguments : List (List ℕ)) → Option Names
+names_in (_ ∷ directory ∷ name ∷ []) =
+    cond (not (eqb (length directory) 0) && is_name name) (Some (named directory name)) None
+names_in _ = None
+
+-- ---- Paths, with no zero byte at the end
+
+-- DIR as it was given, a slash and NAME.
+abbrev pub target_of : Names → List ℕ
+target_of it = (it.directory ++ [ 47 ]) ++ it.name
+
+-- 0 to 9, or a to f.
+abbrev pub is_digit : ℕ → Bool
+is_digit byte = (ltb 47 byte && ltb byte 58) || (ltb 96 byte && ltb byte 103)
+
+-- The target's path, a dot and 16 hexadecimal digits. So it is in the same directory, and isn't the target.
+abbrev pub IsDraftOf : (target draft : List ℕ) → Type 0
+IsDraftOf target draft =
+    (digits : List ℕ) × ((target ++ [ 46 ]) ++ digits ≡ draft)
+    × (length digits ≡ 16)
+    × (all is_digit digits ≡ true)
+
+-- ---- Calls
+
+abbrev pub Succeeded : Exchange → Type 0
+Succeeded call = (code : ℕ) × (call.result ≡ pos code)
+
+abbrev pub Failed : Exchange → Type 0
+Failed call = (error : ℕ) × (call.result ≡ negsuc error)
+
+-- A write to standard error.
+abbrev pub IsMessage : Exchange → Type 0
+IsMessage call =
+    (text : List ℕ)
+    × (record { name = "write"; arguments = [ 2, length text ]; sent = [ text ] } ≡ call.request)
+
+-- It asks for so many random bytes. This names no file.
+abbrev pub AsksForBytes : Exchange → Type 0
+AsksForBytes call =
+    (count : ℕ) × (record { name = "getrandom"; arguments = [ count, 0 ]; sent = [] } ≡ call.request)
+
+abbrev pub IsGoodRead : Exchange → Type 0
+IsGoodRead call = IsAnyRead 0 call × Succeeded call
+
+abbrev pub IsGoodWrite : (descriptor : ℕ) → Exchange → Type 0
+IsGoodWrite descriptor call = IsAnyWrite descriptor call × Succeeded call
+
+-- To write, and only if nothing has that path, not even a broken link.
+abbrev pub IsNewFile : (path : List ℕ) → Exchange → Type 0
+IsNewFile path = IsOpenWith 0x801c1 0x1b6 (path ++ [ 0 ])
+
+-- ---- Tests of a call
+
+abbrev pub is_call : (name : String) → Exchange → Bool
+is_call name call = is_named name call.request.name
+
+abbrev pub succeeded : Exchange → Bool
+succeeded call = elim call.result as (λ _. Bool) [ pos _ ↦ true | _ ↦ false ]
+
+abbrev pub is_good : (name : String) → Exchange → Bool
+is_good name call = is_call name call && succeeded call
+
+-- It made a file. The flags are those of `IsNewFile`.
+abbrev pub is_creation : Exchange → Bool
+is_creation call =
+    is_call "openat" call && (eqb (get_or call.request.arguments 1 0) 0x801c1 && succeeded call)
+
+-- ---- What each session has done
+
+-- These are all of its calls. No read failed, and the last had room for a byte and gave none.
+pub record IsAtEnd (input : List Exchange) : Type 0 where
+  pub before : List Exchange
+  pub last : Exchange
+  pub size : ℕ
+  pub are_all : (a_start ∷ before) ++ [ last ] ≡ input
+  pub are_reads : AreAll IsGoodRead before
+  pub had_room : 0 < size
+  pub is_read : IsRead 0 size last
+  pub gave_nothing : last.result ≡ pos 0
+
+-- These are all of its calls, so nothing that failed was tried again.
+pub record IsFilled (path bytes : List ℕ) (calls : List Exchange) : Type 0 where
+  pub descriptor : ℕ
+  pub opening : Exchange
+  pub written : List Exchange
+  pub sync : Exchange
+  pub close : Exchange
+  pub are_all : ((opening ∷ written) ++ [ sync ]) ++ [ close ] ≡ calls
+  pub is_new : IsNewFile path opening × (opening.result ≡ pos descriptor)
+  pub are_writes : AreAll (IsGoodWrite descriptor) written
+  pub sent : bytes_out descriptor written ≡ bytes
+  pub synced : IsSync descriptor sync × Succeeded sync
+  pub closed : IsClose descriptor close × Succeeded close
+
+-- Its first call made this file, so the file is this program's own.
+abbrev pub WasCreated : (draft : List ℕ) → List Exchange → Type 0
+WasCreated _ [] = ⊥
+WasCreated draft (opening ∷ _) = IsNewFile draft opening × Succeeded opening
+
+-- Its first call opened this directory. A later one may have closed it, and then it can't be synced.
+abbrev pub WasOpened : (directory : List ℕ) → List Exchange → Type 0
+WasOpened _ [] = ⊥
+WasOpened directory (opening ∷ _) = IsOpen (directory ++ [ 0 ]) opening × Succeeded opening
+
+-- That is its only call, and it gave this descriptor.
+abbrev pub IsOpenAs : (directory : List ℕ) (descriptor : ℕ) → List Exchange → Type 0
+IsOpenAs directory descriptor calls =
+    (opening : Exchange) × ([ opening ] ≡ calls)
+    × IsOpen (directory ++ [ 0 ]) opening
+    × (opening.result ≡ pos descriptor)
+
+-- Its only call was a rename of this draft to the target, and that went so.
+abbrev pub TriedToRename :
+    Names → (draft : List ℕ) (Went : Exchange → Type 0) → List Exchange → Type 0
+TriedToRename names draft Went calls =
+    (call : Exchange) × ([ call ] ≡ calls)
+    × IsRename (draft ++ [ 0 ]) (target_of names ++ [ 0 ]) call
+    × Went call
+
+-- ---- The claim, if the command line has names
+
+pub data IsExpected (names : Names) (earlier : Log) (call : Exchange) : (session : ℕ) → Type 0 where
+  asks : AsksForBytes call → IsExpected names earlier call 0
+  begins : IsStart call → IsExpected names earlier call 2
+  reads : IsAnyRead 0 call → IsExpected names earlier call 2
+  creates : (draft : List ℕ)
+      → IsDraftOf (target_of names) draft
+      → IsNewFile draft call
+      → IsAtEnd (history 2 earlier)
+      → IsExpected names earlier call 3
+  -- What it writes is settled only by the rename.
+  writes : (descriptor : ℕ) → IsAnyWrite descriptor call → IsExpected names earlier call 3
+  syncs : (descriptor : ℕ) → IsSync descriptor call → IsExpected names earlier call 3
+  opens_directory : IsOpen (names.directory ++ [ 0 ]) call → IsExpected names earlier call 4
+  -- Once at most, and never after a removal, since either takes session 5.
+  renames : (draft : List ℕ)
+      → IsRename (draft ++ [ 0 ]) (target_of names ++ [ 0 ]) call
+      → IsAtEnd (history 2 earlier)
+      → IsFilled draft (bytes_in 0 (history 2 earlier)) (history 3 earlier)
+      → WasOpened names.directory (history 4 earlier)
+      → history 5 earlier ≡ []
+      → IsExpected names earlier call 5
+  syncs_directory : (draft : List ℕ) (descriptor : ℕ)
+      → IsSync descriptor call
+      → IsOpenAs names.directory descriptor (history 4 earlier)
+      → TriedToRename names draft Succeeded (history 5 earlier)
+      → IsExpected names earlier call 4
+  -- It gives up its own draft, in place of the rename.
+  removes_instead : (draft : List ℕ)
+      → IsRemoval (draft ++ [ 0 ]) call
+      → WasCreated draft (history 3 earlier)
+      → history 5 earlier ≡ []
+      → IsExpected names earlier call 5
+  -- Or it does so after the rename failed. A second try could remove a file that someone else has made since.
+  removes_after : (draft : List ℕ)
+      → IsRemoval (draft ++ [ 0 ]) call
+      → WasCreated draft (history 3 earlier)
+      → TriedToRename names draft Failed (history 5 earlier)
+      → history 6 earlier ≡ []
+      → IsExpected names earlier call 6
+  closes : (session descriptor : ℕ) → IsClose descriptor call → IsExpected names earlier call session
+
+abbrev pub AllExpected : Names → Log → Type 0
+AllExpected _ no_calls = Unit {0}
+AllExpected names (then_call earlier session call) =
+    AllExpected names earlier × IsExpected names earlier call session
+
+-- ---- The claim, for any command line
+
+-- So it opened, created, renamed and removed nothing.
+abbrev pub OnlyTells : Log → Type 0
+OnlyTells no_calls = Unit {0}
+OnlyTells (then_call earlier _ call) = OnlyTells earlier × IsMessage call
+
+abbrev pub Allowed : Option Names → Log → Type 0
+Allowed (Some names) = AllExpected names
+Allowed None = OnlyTells
+
+-- ---- What an exit status means
+
+-- Whether a call of this session passes.
+abbrev pub did : (test : Exchange → Bool) (session : ℕ) → Log → Bool
+did test session log = any test (history session log)
+
+-- By the claim, only session 5 renames, and session 4 syncs only after that. So these are all the renames, and all the
+-- syncs of the directory.
+--
+-- - 2: the command line has no names. That is always the status then, and `OnlyTells` says what it did.
+-- - 0: the rename succeeded, and then a sync of the directory did.
+-- - 3: the rename succeeded, and no sync of the directory did.
+-- - 1: no rename succeeded. It made no draft, or it asked to remove that. The answer to that may be an error too.
+abbrev pub Exits : Option Names → (status : ℕ) → Log → Type 0
+Exits None status _ = status ≡ 2
+Exits (Some _) status log =
+    ((status ≡ 0)
+      × (did (is_good "renameat2") 5 log ≡ true)
+      × (did (is_good "fsync") 4 log ≡ true))
+    ⊎ (((status ≡ 3)
+        × (did (is_good "renameat2") 5 log ≡ true)
+        × (did (is_good "fsync") 4 log ≡ false))
+      ⊎ ((status ≡ 1)
+        × (did (is_good "renameat2") 5 log ≡ false)
+        × ((did is_creation 3 log ≡ false)
+          ⊎ ((did (is_call "unlinkat") 5 log ≡ true) ⊎ (did (is_call "unlinkat") 6 log ≡ true)))))

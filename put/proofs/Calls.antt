@@ -1,0 +1,785 @@
+-- What each call adds to what the program knows, and why the next call is allowed.
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from Rattle.put.specs.Claim use
+    AllExpected, Exits, Failed, IsAtEnd, IsDraftOf, IsExpected, IsFilled, IsGoodRead, IsGoodWrite,
+    IsNewFile, Names, OnlyTells, Succeeded, TriedToRename, WasCreated, WasOpened, asks, closes, creates,
+    did, is_call, is_creation, is_good, removes_after, removes_instead, renames, syncs_directory,
+    target_of
+from Rattle.put.specs.Steps use
+    Filled, Finished, FromNowOn, HasAll, HasGathered, HasSent, JustCreated, LeftDraft, MadeNoDraft,
+    Settles, first_call
+from Rattle.std.specs.Lemmas.Claims use at_the_last, kept_throughout
+from Rattle.std.specs.Lemmas.Files use is_whole, may_ask, no_files
+from Rattle.std.specs.Lemmas.Fs use
+    IsSame, Means, did_open, ghost_for, may_do, may_start, means_it, over_if_failed, same_after,
+    still_same
+from Rattle.std.specs.Lemmas.Io use
+    append_assoc, append_nothing, read_adds_input, take-drop, write_adds_output
+from Rattle.std.specs.System.Files use Kept, WithFiles
+from Rattle.std.specs.System.Fs.Clauses use
+    AreAll, Ghost, IsClose, IsOpen, IsOver, IsRead, IsWrite, Made, MayDo, MayOpen, MayStart, OpenFile,
+    Opened, Progress, WasClosed, file_for, if_ok, next, progress
+from Rattle.std.specs.System.Fs.Control use IsOpenBy, IsSync, Options, no_options
+from Rattle.std.specs.System.Fs.Paths use Answers, IsRemoval, IsRename, done
+from Rattle.std.specs.System.Io use bytes_in, bytes_out, bytes_read, count_of
+from Rattle.std.specs.System.Linux use Appends, request
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Known use HasEnded, HasMade, MayBe, MayEndAs, Run, Session, after
+from RattleDescriptions.Io.Sessions use Log, OwnStep, Preserves, Step, a_start, history
+from RattleGenerated.Prelude use Err, Ok, Result, Some
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Options use any
+from native.List use drop, get_or, length, length-append, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub errno : ℕ → ℕ
+errno code = code
+
+-- ---- Lists
+
+pub empty_if_no_length : (bytes : List ℕ) → length bytes ≤ 0 → bytes ≡ []
+empty_if_no_length [] _ = refl
+empty_if_no_length (_ ∷ _) short = absurd (omega only short)
+
+and_one_more : (Is : Exchange → Type 0) (calls : List Exchange) (call : Exchange)
+    → AreAll Is calls
+    → Is call
+    → AreAll Is (calls ++ [ call ])
+and_one_more _ [] _ _ is = (is, tt)
+and_one_more Is (_ ∷ rest) call (first, others) is = (first, and_one_more Is rest call others is)
+
+-- One more own call. It numbers the next session.
+pub one_later : {old new : List Exchange} {count : ℕ} (call : Exchange)
+    → old ++ [ call ] ≡ new
+    → length old ≡ count
+    → length new ≡ suc count
+one_later {old} call is before = omega only (ap length is, length-append old [ call ], before)
+
+-- ---- Results
+
+pub was_done : {result : Result (Unit {0}) ℕ} {value : Unit {0}} (answer : ℤ)
+    → result ≡ done errno answer
+    → result ≡ Ok value
+    → (code : ℕ) × (answer ≡ pos code)
+was_done (pos code) _ _ = (code, refl)
+was_done (negsuc _) is is_ok = absurd (cc only (is, is_ok))
+
+pub was_not_done : {result : Result (Unit {0}) ℕ} {error : ℕ} (answer : ℤ)
+    → result ≡ done errno answer
+    → result ≡ Err error
+    → (code : ℕ) × (answer ≡ negsuc code)
+was_not_done (pos _) is is_error = absurd (cc only (is, is_error))
+was_not_done (negsuc code) _ _ = (code, refl)
+
+abbrev number_or : ℕ → Option OpenFile → ℕ
+number_or _ (some file) = file.descriptor
+number_or other none = other
+
+its_number : (session : Session) (file : OpenFile) (answer : ℤ)
+    → file_for session answer ≡ some file
+    → answer ≡ pos file.descriptor
+its_number _ _ (pos number) is = ap pos (ap (number_or number) is)
+its_number _ _ (negsuc _) is = absurd (cc only is)
+
+-- `did_succeed`, but it also says that the number is the file's.
+pub is_numbered : {E : Type 0} {result : Result OpenFile E} {file : OpenFile} (error : ℕ → E)
+    (dir : Progress) (Is : Exchange → Type 0) (it : Opened error (next dir) Is result)
+    → result ≡ Ok file
+    → (it.0).result ≡ pos file.descriptor
+is_numbered {file} _ dir _ it is =
+    its_number (after (next dir) it.0) file (it.0).result (it.3 ∙ ap if_ok is)
+
+abbrev pub chosen : Options
+chosen = record no_options { write = true; create_new = true }
+
+pub are_chosen : {first second third last lent lent_again : Options}
+    → first ≡ no_options
+    → (second ≡ record first { write = true }) × (last ≡ lent)
+    → (third ≡ record second { create_new = true }) × (lent ≡ lent_again)
+    → lent_again ≡ third
+    → last ≡ chosen
+are_chosen new one two ends =
+    one.1 ∙ two.1 ∙ ends ∙ two.0
+    ∙ (λ i. record (one.0 i) { create_new = true })
+    ∙ λ i. record (new i) { write = true; create_new = true }
+
+-- ---- Paths. `shown` is what the system call was given, and it is equal to the path that the claim names.
+
+pub is_new_file : {options : Options} {shown path : List ℕ} {call : Exchange}
+    → options ≡ chosen
+    → shown ≡ path
+    → IsOpenBy options (shown ++ [ 0 ]) call
+    → IsNewFile path call
+is_new_file {shown} {call} as_chosen same is =
+    subst (λ (path : List ℕ). IsNewFile path call) same
+      (subst (λ (options : Options). IsOpenBy options (shown ++ [ 0 ]) call) as_chosen is)
+
+pub is_open_at : {shown path : List ℕ} {call : Exchange}
+    → shown ≡ path
+    → IsOpen (shown ++ [ 0 ]) call
+    → IsOpen (path ++ [ 0 ]) call
+is_open_at {call} same = subst (λ (path : List ℕ). IsOpen (path ++ [ 0 ]) call) same
+
+pub is_rename_to : {shown shown_target path target : List ℕ} {call : Exchange}
+    → shown ≡ path
+    → shown_target ≡ target
+    → IsRename (shown ++ [ 0 ]) (shown_target ++ [ 0 ]) call
+    → IsRename (path ++ [ 0 ]) (target ++ [ 0 ]) call
+is_rename_to {shown} {target} {call} same same_target is =
+    subst (λ (path : List ℕ). IsRename (path ++ [ 0 ]) (target ++ [ 0 ]) call) same
+      (subst (λ (target : List ℕ). IsRename (shown ++ [ 0 ]) (target ++ [ 0 ]) call) same_target is)
+
+pub is_removal_of : {shown path : List ℕ} {call : Exchange}
+    → shown ≡ path
+    → IsRemoval (shown ++ [ 0 ]) call
+    → IsRemoval (path ++ [ 0 ]) call
+is_removal_of {call} same = subst (λ (path : List ℕ). IsRemoval (path ++ [ 0 ]) call) same
+
+-- ---- Calls of session 0
+
+-- It names no file, so it is allowed at any time.
+pub asks_now {𝓁} : (names : Names) (count : ℕ) (old : List Exchange)
+    → (step : Step) → OwnStep (Appends (request "getrandom" [ count, 0 ] []) old) step
+    → Preserves (WithFiles (AllExpected names)) step
+asks_now names count old =
+    may_ask {𝓁, _} (AllExpected names) (request "getrandom" [ count, 0 ] []) old (λ _. refl) tt
+      λ _ _ is earlier. (earlier, asks (count, sym is.0))
+
+-- Standard error is one of the standard streams, whatever the text is.
+pub tells_now {𝓁} : (text : List ℕ) (old : List Exchange)
+    → (step : Step) → OwnStep (Appends (request "write" [ 2, length text ] [ text ]) old) step
+    → Preserves (WithFiles OnlyTells) step
+tells_now text old =
+    may_ask {𝓁, _} OnlyTells (request "write" [ 2, length text ] [ text ]) old (λ _. refl) tt
+      λ _ _ is earlier. (earlier, (text, sym is.0))
+
+-- ---- Reading
+
+read_more : {size : ℕ} (calls : List Exchange) (call : Exchange)
+    → IsRead 0 size call
+    → 0 < size
+    → bytes_in 0 (calls ++ [ call ]) ≡ bytes_in 0 calls ++ bytes_read call
+read_more {size} calls call is room = read_adds_input {file = 0} {size = size} {before = calls} (record {
+  call = call;
+  is_next = refl;
+  name = λ i. (sym is.request i).name;
+  arguments = λ i. (sym is.request i).arguments;
+  not_empty = room;
+  at_most = is.at_most;
+  has_bytes = is.has_bytes;
+})
+
+mod _ {old new : Session} {bytes : List ℕ} {size count : ℕ} (call : Exchange)
+    (so_far : HasGathered old bytes) (is : IsRead 0 size call) (room : 0 < size)
+    (added : after old call ≡ new) (answer : call.result ≡ pos count) where
+  its_calls : a_start ∷ (so_far.before ++ [ call ]) ≡ new.calls
+  its_calls = (λ i. so_far.are_all i ++ [ call ]) ∙ λ i. (added i).calls
+
+  it_gave : bytes_in 0 new.calls ≡ bytes ++ bytes_read call
+  it_gave =
+      (λ i. bytes_in 0 (sym added i).calls)
+      ∙ read_more old.calls call is room
+      ∙ λ i. so_far.gave i ++ bytes_read call
+
+  pub gathers : HasGathered new (bytes ++ bytes_read call)
+  gathers = record {
+    before = so_far.before ++ [ call ];
+    are_all = its_calls;
+    are_reads =
+        and_one_more IsGoodRead so_far.before call so_far.are_reads ((size, is), (count, answer));
+    gave = it_gave;
+  }
+
+  pub at_its_end : count ≡ 0 → HasAll new bytes
+  at_its_end is_zero =
+      let nothing : call.result ≡ pos 0 = answer ∙ ap pos is_zero in
+      (record {
+          before = so_far.before;
+          last = call;
+          size = size;
+          are_all = its_calls;
+          are_reads = so_far.are_reads;
+          had_room = room;
+          is_read = is;
+          gave_nothing = nothing;
+        },
+        it_gave
+          ∙ (λ i.
+              bytes
+              ++ take (count_of (record call { result = nothing i })) (get_or call.received 0 []))
+          ∙ append_nothing bytes)
+
+-- ---- Writing
+
+pub after_one : {old new : OpenFile} {call : Exchange}
+    → Made old call new
+    → after old.session call ≡ new.session
+after_one made i = (made.is i).session
+
+wrote_more : {descriptor : ℕ} {bytes : List ℕ} (calls : List Exchange) (call : Exchange)
+    → IsWrite descriptor bytes call
+    → 0 < length bytes
+    → bytes_out descriptor (calls ++ [ call ])
+        ≡ bytes_out descriptor calls ++ take (count_of call) bytes
+wrote_more {descriptor} {bytes} calls call is any =
+    write_adds_output {file = descriptor} {bytes = bytes} {before = calls} (record {
+      call = call;
+      is_next = refl;
+      name = λ i. (sym is.request i).name;
+      arguments = λ i. (sym is.request i).arguments;
+      not_empty = any;
+      sent = λ i. (sym is.request i).sent;
+      at_most = is.at_most;
+    })
+
+pub just_created : {bytes : List ℕ} (draft : OpenFile) (dir : Progress) (opening : Exchange)
+    → dir.opened ≡ 2
+    → after (next dir) opening ≡ draft.session
+    → opening.result ≡ pos draft.descriptor
+    → JustCreated draft bytes
+just_created draft dir opening two opened numbered =
+    let alone : [ opening ] ≡ draft.session.calls = λ i. (opened i).calls in
+    ((same_after (next dir) opening opened).1 ∙ ap suc two, record {
+      written = [];
+      are_all = subst (λ (calls : List Exchange). [ first_call calls ] ≡ calls) alone refl;
+      numbered = (λ i. (first_call (sym alone i)).result) ∙ numbered;
+      are_writes = tt;
+      sent = refl;
+    })
+
+pub sent_more : {opening : Exchange} {draft new : OpenFile} {bytes waiting : List ℕ} {count : ℕ}
+    (call : Exchange)
+    → HasSent opening draft bytes waiting
+    → IsWrite draft.descriptor waiting call
+    → 0 < length waiting
+    → Made draft call new
+    → call.result ≡ pos count
+    → HasSent opening new bytes (drop count waiting)
+sent_more {opening} {draft} {bytes} {waiting} {count} call so_far is any made answer =
+    let before = bytes_out draft.descriptor so_far.written in
+    let rest = drop count waiting in
+    subst (λ (file : OpenFile). HasSent opening file bytes rest) made.is (record {
+      written = so_far.written ++ [ call ];
+      are_all = λ i. so_far.are_all i ++ [ call ];
+      numbered = so_far.numbered;
+      are_writes =
+          and_one_more (IsGoodWrite draft.descriptor) so_far.written call so_far.are_writes
+            ((waiting, is), (count, answer));
+      sent =
+          (λ i. wrote_more so_far.written call is any i ++ rest)
+          ∙ (λ i. (before ++ take (count_of (record call { result = answer i })) waiting) ++ rest)
+          ∙ append_assoc before (take count waiting) rest
+          ∙ (λ i. before ++ take-drop count waiting i)
+          ∙ so_far.sent;
+    })
+
+pub is_filled : {opening : Exchange} {draft synced : OpenFile} {path bytes : List ℕ}
+    (sync close : Exchange)
+    → HasSent opening draft bytes []
+    → IsSync draft.descriptor sync
+    → Succeeded sync
+    → Made draft sync synced
+    → IsClose synced.descriptor close
+    → Succeeded close
+    → IsNewFile path opening
+    → IsFilled path bytes (synced.session.calls ++ [ close ])
+is_filled {opening} {draft} sync close so_far is_sync did_sync made is_close did_close is_new = record {
+  descriptor = draft.descriptor;
+  opening = opening;
+  written = so_far.written;
+  sync = sync;
+  close = close;
+  are_all =
+      (λ i. (so_far.are_all i ++ [ sync ]) ++ [ close ])
+      ∙ λ i. (made.is i).session.calls ++ [ close ];
+  is_new = (is_new, so_far.numbered);
+  are_writes = so_far.are_writes;
+  sent = sym (append_nothing (bytes_out draft.descriptor so_far.written)) ∙ so_far.sent;
+  synced = (is_sync, did_sync);
+  closed =
+      (subst (λ (file : OpenFile). IsClose file.descriptor close) (sym made.is) is_close, did_close);
+}
+
+-- The draft's owner is gone, so this names the session by how it began.
+pub for_good : {bytes : List ℕ} (draft last : Session) (close : Exchange)
+    → IsSame draft last
+    → IsOver (after last close)
+    → ((path : List ℕ)
+        → IsNewFile path (first_call draft.calls)
+        → IsFilled path bytes (last.calls ++ [ close ]))
+    → Filled draft bytes
+for_good draft last close same is_over filled =
+    let whole : after last close ≡ record draft { calls = last.calls ++ [ close ] } =
+      λ i. record { run = same.0 i; id = same.1 i; calls = last.calls ++ [ close ] } in
+    (last.calls ++ [ close ], subst IsOver whole is_over, filled)
+
+-- ---- Facts that last
+
+abbrev pub HasInput : Names → Run → (bytes : List ℕ) → Type 0
+HasInput names run bytes =
+    FromNowOn names run λ now. IsAtEnd (history 2 now) × (bytes_in 0 (history 2 now) ≡ bytes)
+
+abbrev pub HasDraft : Names → (path : List ℕ) → Run → (bytes : List ℕ) → Type 0
+HasDraft names path run bytes = FromNowOn names run λ now. IsFilled path bytes (history 3 now)
+
+abbrev pub HasCreated : Names → (path : List ℕ) → Run → Type 0
+HasCreated names path run = FromNowOn names run λ now. WasCreated path (history 3 now)
+
+abbrev pub HasDirectory : Names → Run → Type 0
+HasDirectory names run = FromNowOn names run λ now. WasOpened names.directory (history 4 now)
+
+abbrev pub HasTried : Names → (path : List ℕ) (Went : Exchange → Type 0) → Run → Type 0
+HasTried names path Went run =
+    FromNowOn names run λ now. TriedToRename names path Went (history 5 now)
+
+pub has_input : {bytes : List ℕ} {begun : Session} (names : Names) (dir : Progress) (input : Session)
+    → dir.opened ≡ 1
+    → after (next dir) a_start ≡ begun
+    → IsSame begun input
+    → HasAll input bytes
+    → HasEnded input
+    → HasInput names dir.run bytes
+has_input {begun} _ dir input one began same (at_end, gave) ended now is_now _ =
+    let since = still_same (next dir) begun input (same_after (next dir) a_start began) same in
+    let whole : input.calls ≡ history 2 now =
+      ended now (subst (λ run. MayBe run now) (sym since.0) is_now)
+      ∙ λ i. history ((since.1 ∙ ap suc one) i) now in
+    (subst IsAtEnd whole at_end, (λ i. bytes_in 0 (sym whole i)) ∙ gave)
+
+pub has_draft {𝓁} : {bytes : List ℕ} (names : Names) (path : List ℕ) (dir : Progress) (draft : Session)
+    (opening : Exchange)
+    → dir.opened ≡ 2
+    → after (next dir) opening ≡ draft
+    → IsNewFile path opening
+    → Filled draft bytes
+    → HasDraft names path dir.run bytes
+has_draft {bytes} _ path dir draft opening two opened is_new (calls, (made, is_over), filled) now is_now kept =
+    let since = same_after (next dir) opening opened in
+    let whole =
+      is_whole {𝓁} (record draft { calls = calls }) now made is_over
+        (subst (λ run. MayBe run now) (sym since.0) is_now) kept.0 in
+    let is_first : IsNewFile path (first_call draft.calls) =
+      subst (λ (call : Exchange). IsNewFile path call) (λ i. first_call (opened i).calls) is_new in
+    subst (IsFilled path bytes) (sym whole ∙ λ i. history ((since.1 ∙ ap suc two) i) now)
+      (filled path is_first)
+
+pub has_created : (names : Names) (path : List ℕ) (dir : Progress) (opening : Exchange)
+    → dir.opened ≡ 2
+    → HasMade (after (next dir) opening)
+    → IsNewFile path opening
+    → Succeeded opening
+    → HasCreated names path dir.run
+has_created _ path _ _ two made is_new succeeded now is_now _ =
+    let (_, starts) = made now is_now in
+    subst (WasCreated path) (starts ∙ λ i. history (suc (two i)) now) (is_new, succeeded)
+
+pub has_directory : (names : Names) (dir : Progress) (opening : Exchange)
+    → dir.opened ≡ 3
+    → HasMade (after (next dir) opening)
+    → IsOpen (names.directory ++ [ 0 ]) opening
+    → Succeeded opening
+    → HasDirectory names dir.run
+has_directory names _ _ three made is_open succeeded now is_now _ =
+    let (_, starts) = made now is_now in
+    subst (WasOpened names.directory) (starts ∙ λ i. history (suc (three i)) now) (is_open, succeeded)
+
+pub has_tried {𝓁} : (names : Names) (path : List ℕ) (Went : Exchange → Type 0) (dir : Progress)
+    (call : Exchange)
+    → dir.opened ≡ 4
+    → IsOver (after (next dir) call)
+    → IsRename (path ++ [ 0 ]) (target_of names ++ [ 0 ]) call
+    → Went call
+    → HasTried names path Went dir.run
+has_tried _ _ _ dir call four (made, is_over) is_rename went now is_now kept =
+    let whole = is_whole {𝓁} (after (next dir) call) now made is_over is_now kept.0 in
+    (call, sym whole ∙ (λ i. history (suc (four i)) now), is_rename, went)
+
+-- The directory's file. It is session 4.
+pub record HasOpened (names : Names) (dir : Progress) (directory : OpenFile) : Type 0 where
+  pub opening : Exchange
+  pub three : dir.opened ≡ 3
+  pub starts : after (next dir) opening ≡ directory.session
+  pub is_open : IsOpen (names.directory ++ [ 0 ]) opening
+  pub numbered : opening.result ≡ pos directory.descriptor
+
+pub has_opened : {result : Result OpenFile ℕ} {directory : OpenFile} {shown : List ℕ} (names : Names)
+    (dir : Progress) (it : Opened errno (next dir) (IsOpen (shown ++ [ 0 ])) result)
+    → shown ≡ names.directory
+    → dir.opened ≡ 3
+    → result ≡ Ok directory
+    → HasOpened names dir directory
+has_opened {shown} _ dir it same three is_ok = record {
+  opening = it.0;
+  three = three;
+  starts = did_open errno dir (IsOpen (shown ++ [ 0 ])) it is_ok;
+  is_open = is_open_at {call = it.0} same it.1;
+  numbered = is_numbered errno dir (IsOpen (shown ++ [ 0 ])) it is_ok;
+}
+
+pub is_fourth : {names : Names} {dir : Progress} {directory : OpenFile}
+    → HasOpened names dir directory
+    → directory.session.id ≡ 4
+is_fourth {dir} it = (same_after (next dir) it.opening it.starts).1 ∙ ap suc it.three
+
+-- ---- Each call is allowed
+
+pub expected {κ} : {id : ℕ} (names : Names) (ghost : Ghost {κ}) → Means ghost (AllExpected names)
+    → (session : Session) (Is : Exchange → Type 0)
+    → session.id ≡ id
+    → ((call : Exchange) (now : Log)
+        → Is call
+        → MayBe session.run now
+        → WithFiles (AllExpected names) now
+        → history id now ≡ session.calls
+        → IsExpected names now call id)
+    → MayDo ghost session Is
+expected names ghost means session Is is each =
+    may_do ghost (AllExpected names) means session Is λ call it now is_now kept so_far.
+      (kept.1,
+        subst (IsExpected names now call) (sym is)
+          (each call now it is_now kept (subst (λ id. history id now ≡ session.calls) is so_far)))
+
+starts {𝓁} : (names : Names) → MayStart (ghost_for {𝓁} (AllExpected names))
+starts names =
+    may_start (ghost_for (AllExpected names)) (AllExpected names) (means_it (AllExpected names)) tt
+      λ _ file descriptor _ kept _ is. (kept.1, closes file descriptor (sym is))
+
+-- For each call that starts a session.
+pub may_open {𝓁} : {id : ℕ} (names : Names) (run : Run) (own : List Exchange) (Is : Exchange → Type 0)
+    → suc (length own) ≡ id
+    → ((call : Exchange) (now : Log)
+        → Is call
+        → MayBe run now
+        → WithFiles (AllExpected names) now
+        → history id now ≡ []
+        → IsExpected names now call id)
+    → MayOpen (ghost_for {𝓁} (AllExpected names)) run own Is
+may_open names run own Is is each =
+    (starts names,
+      expected names (ghost_for (AllExpected names)) (means_it (AllExpected names))
+        (next (progress run own)) Is is each)
+
+pub may_create : {run : Run} {bytes : List ℕ} (names : Names) (path : List ℕ)
+    → IsDraftOf (target_of names) path
+    → HasInput names run bytes
+    → (call : Exchange) (now : Log)
+    → IsNewFile path call
+    → MayBe run now
+    → WithFiles (AllExpected names) now
+    → IsExpected names now call 3
+may_create _ path is_draft input _ now is is_now kept =
+    creates path is_draft is (input now is_now kept).0
+
+-- The only call that names the target.
+pub may_rename : {run : Run} {bytes : List ℕ} (names : Names) (path : List ℕ)
+    → HasInput names run bytes
+    → HasDraft names path run bytes
+    → HasDirectory names run
+    → (call : Exchange) (now : Log)
+    → IsRename (path ++ [ 0 ]) (target_of names ++ [ 0 ]) call
+    → MayBe run now
+    → WithFiles (AllExpected names) now
+    → history 5 now ≡ []
+    → IsExpected names now call 5
+may_rename _ path input draft directory _ now is is_now kept so_far =
+    let (at_end, gave) = input now is_now kept in
+    renames path is at_end
+      (subst (λ bytes. IsFilled path bytes (history 3 now)) (sym gave) (draft now is_now kept))
+      (directory now is_now kept) so_far
+
+pub may_sync_directory : {dir : Progress} {directory : OpenFile} (names : Names) (path : List ℕ)
+    → HasOpened names dir directory
+    → HasTried names path Succeeded dir.run
+    → (call : Exchange) (now : Log)
+    → IsSync directory.descriptor call
+    → MayBe directory.session.run now
+    → WithFiles (AllExpected names) now
+    → history 4 now ≡ directory.session.calls
+    → IsExpected names now call 4
+may_sync_directory {dir} {directory} _ path it renamed _ now is is_now kept so_far =
+    let one_run = (same_after (next dir) it.opening it.starts).0 in
+    syncs_directory path directory.descriptor is
+      (it.opening, (λ i. (it.starts i).calls) ∙ sym so_far, it.is_open, it.numbered)
+      (renamed now (subst (λ run. MayBe run now) one_run is_now) kept)
+
+pub may_remove_instead : {run : Run} (names : Names) (path : List ℕ)
+    → HasCreated names path run
+    → (call : Exchange) (now : Log)
+    → IsRemoval (path ++ [ 0 ]) call
+    → MayBe run now
+    → WithFiles (AllExpected names) now
+    → history 5 now ≡ []
+    → IsExpected names now call 5
+may_remove_instead _ path created _ now is is_now kept so_far =
+    removes_instead path is (created now is_now kept) so_far
+
+pub may_remove_after : {run : Run} (names : Names) (path : List ℕ)
+    → HasCreated names path run
+    → HasTried names path Failed run
+    → (call : Exchange) (now : Log)
+    → IsRemoval (path ++ [ 0 ]) call
+    → MayBe run now
+    → WithFiles (AllExpected names) now
+    → history 6 now ≡ []
+    → IsExpected names now call 6
+may_remove_after _ path created tried _ now is is_now kept so_far =
+    removes_after path is (created now is_now kept) (tried now is_now kept) so_far
+
+-- The removal takes the number of the next session: 5 if no rename was tried, and else 6.
+pub removing {𝓁} : {shown : List ℕ} (names : Names) (path : List ℕ) (run : Run) (own : List Exchange)
+    → shown ≡ path
+    → LeftDraft names path (progress run own)
+    → MayOpen (ghost_for {𝓁} (AllExpected names)) run own (IsRemoval (shown ++ [ 0 ]))
+removing names path run own same (created, inl four) =
+    may_open names run own _ (ap suc four)
+      λ call now is. may_remove_instead names path created call now (is_removal_of {call = call} same is)
+removing names path run own same (created, inr (five, tried)) =
+    may_open names run own _ (ap suc five)
+      λ call now is. may_remove_after names path created tried call now (is_removal_of {call = call} same is)
+
+-- ---- What `replace` returns
+
+pub finishes : {E : Type 0} {status : ℕ} {result : Result ℕ E} {made : Bool} (names : Names)
+    (path : List ℕ) (dir : Progress)
+    → result ≡ Ok status
+    → FromNowOn names dir.run (Exits (Some names) status)
+    → Finished names path result made dir
+finishes {made} names path dir is it =
+    subst (λ result. Finished names path result made dir) (sym is) it
+
+-- `Finished` forgets the error, so nothing would tell AnTT which one is meant.
+pub gives_up : {made : Bool} (names : Names) (path : List ℕ) (dir : Progress)
+    → made ≡ true
+    → LeftDraft names path dir
+    → Finished {E = Unit {0}} names path (Err tt) made dir
+gives_up names path dir is left =
+    subst (λ made. Finished {E = Unit {0}} names path (Err tt) made dir) (sym is) left
+
+pub gives_up_early : {made : Bool} (names : Names) (path : List ℕ) (dir : Progress)
+    → made ≡ false
+    → MadeNoDraft names dir
+    → Finished {E = Unit {0}} names path (Err tt) made dir
+gives_up_early names path dir is unmade =
+    subst (λ made. Finished {E = Unit {0}} names path (Err tt) made dir) (sym is) unmade
+
+-- It couldn't create the draft, and it doesn't try again.
+pub never_created {𝓁} : (names : Names) (path : List ℕ) (dir : Progress) (call : Exchange)
+    → dir.opened ≡ 2
+    → HasMade (after (next dir) call)
+    → IsNewFile path call
+    → Failed call
+    → FromNowOn names dir.run λ now. did is_creation 3 now ≡ false
+never_created _ _ dir call two made is_new failed now is_now kept =
+    let is_over = over_if_failed call is_new failed in
+    let whole = is_whole {𝓁} (after (next dir) call) now made is_over is_now kept.0 in
+    (λ i. any is_creation (history (suc (sym two i)) now))
+    ∙ (λ i. any is_creation (whole i))
+    ∙ λ i. any is_creation [ record call { request = sym is_new i; result = failed.1 i } ]
+
+it_renamed : (names : Names) (path : List ℕ) (calls : List Exchange)
+    → TriedToRename names path Succeeded calls
+    → any (is_good "renameat2") calls ≡ true
+it_renamed _ _ _ (call, alone, is, went) =
+    (λ i. any (is_good "renameat2") (sym alone i))
+    ∙ λ i. any (is_good "renameat2") [ record call { request = sym is i; result = went.1 i } ]
+
+it_failed_to : (names : Names) (path : List ℕ) (calls : List Exchange)
+    → TriedToRename names path Failed calls
+    → any (is_good "renameat2") calls ≡ false
+it_failed_to _ _ _ (call, alone, is, went) =
+    (λ i. any (is_good "renameat2") (sym alone i))
+    ∙ λ i. any (is_good "renameat2") [ record call { request = sym is i; result = went.1 i } ]
+
+its_history : {names : Names} {dir : Progress} {directory : OpenFile} (now : Log)
+    → HasOpened names dir directory
+    → history 4 now ≡ history directory.session.id now
+its_history now it i = history (sym (is_fourth it) i) now
+
+-- The sync succeeded, and no later call changes that.
+pub exits_synced : {dir : Progress} {directory : OpenFile} (names : Names) (path : List ℕ)
+    (sync : Exchange)
+    → HasOpened names dir directory
+    → HasTried names path Succeeded dir.run
+    → IsSync directory.descriptor sync
+    → Succeeded sync
+    → HasMade (after directory.session sync)
+    → FromNowOn names dir.run (Exits (Some names) 0)
+exits_synced {dir} names path sync it renamed is_sync went made now is_now kept =
+    let one_run = (same_after (next dir) it.opening it.starts).0 in
+    let (later, starts) = made now (subst (λ run. MayBe run now) (sym one_run) is_now) in
+    let synced : did (is_good "fsync") 4 now ≡ true =
+      (λ i. any (is_good "fsync") (its_history now it i))
+      ∙ (λ i. any (is_good "fsync") (sym starts i))
+      ∙ (λ i. any (is_good "fsync") (((sym it.starts i).calls ++ [ sync ]) ++ later))
+      ∙ λ i.
+          any (is_good "fsync")
+            ([
+              record it.opening { request = sym it.is_open i },
+              record sync { request = is_sync.0 i; result = went.1 i },
+            ] ++ later) in
+    inl (refl, it_renamed names path (history 5 now) (renamed now is_now kept), synced)
+
+-- The sync failed. The file is closed, so no other can follow.
+pub exits_unsynced {𝓁} : {dir : Progress} {directory synced : OpenFile} (names : Names) (path : List ℕ)
+    (sync : Exchange)
+    → HasOpened names dir directory
+    → HasTried names path Succeeded dir.run
+    → IsSync directory.descriptor sync
+    → Failed sync
+    → Made directory sync synced
+    → WasClosed synced
+    → FromNowOn names dir.run (Exits (Some names) 3)
+exits_unsynced {dir} {directory} names path sync it renamed is_sync failed made (close, is_close, is_over) now is_now kept =
+    let closed =
+      subst (λ (file : OpenFile). IsOver (after file.session close)) (sym made.is) is_over in
+    let one_run = (same_after (next dir) it.opening it.starts).0 in
+    let whole =
+      is_whole {𝓁} (after (after directory.session sync) close) now closed.0 closed.1
+        (subst (λ run. MayBe run now) (sym one_run) is_now) kept.0 in
+    let unsynced : did (is_good "fsync") 4 now ≡ false =
+      (λ i. any (is_good "fsync") (its_history now it i))
+      ∙ (λ i. any (is_good "fsync") (whole i))
+      ∙ (λ i. any (is_good "fsync") (((sym it.starts i).calls ++ [ sync ]) ++ [ close ]))
+      ∙ λ i.
+          any (is_good "fsync") [
+            record it.opening { request = sym it.is_open i },
+            record sync { request = is_sync.0 i; result = failed.1 i },
+            record close { request = sym is_close i },
+          ] in
+    inr (inl (refl, it_renamed names path (history 5 now) (renamed now is_now kept), unsynced))
+
+-- ---- What `put_at` makes of that
+
+-- The claim held after the last call, or there was none.
+pub kept_at_end {𝓁} : {run : Run} {own : List Exchange} (names : Names) (log : Log)
+    → MayEndAs (Kept (AllExpected names)) run own log
+    → WithFiles (AllExpected names) log
+kept_at_end names log last =
+    let Claim = AllExpected names in
+    elim (at_the_last (WithFiles Claim) log (kept_throughout Claim log last.is_kept)) [
+      | inl empty ↦ subst (WithFiles Claim) empty (no_files {𝓁}, tt)
+      | inr holds ↦ holds
+    ]
+
+-- It has only asked for random bytes. So no session but 0 has a call.
+pub settles_early : {run : Run} {own : List Exchange} (names : Names)
+    → length own ≡ 1
+    → Settles names 1 run own
+settles_early _ one _ last =
+    inr (inr (refl, ap (any (is_good "renameat2")) (last.no_others 5 (omega only one)),
+      inl (ap (any is_creation) (last.no_others 3 (omega only one)))))
+
+pub left_behind : {E : Type 0} {result : Result ℕ E} {error : E} {made : Bool} (names : Names)
+    (path : List ℕ) (dir : Progress)
+    → Finished names path result made dir
+    → result ≡ Err error
+    → made ≡ true
+    → LeftDraft names path dir
+left_behind {error} {made} names path dir it is_error is_made =
+    subst (λ made. Finished names path (Err error) made dir) is_made
+      (subst (λ result. Finished names path result made dir) is_error it)
+
+never_made : {E : Type 0} {result : Result ℕ E} {error : E} {made : Bool} (names : Names)
+    (path : List ℕ) (dir : Progress)
+    → Finished names path result made dir
+    → result ≡ Err error
+    → made ≡ false
+    → MadeNoDraft names dir
+never_made {error} {made} names path dir it is_error is_made =
+    subst (λ made. Finished names path (Err error) made dir) is_made
+      (subst (λ result. Finished names path result made dir) is_error it)
+
+pub exits_ok {𝓁} : {E : Type 0} {result : Result ℕ E} {status : ℕ} {made : Bool} {run : Run}
+    {own : List Exchange} (names : Names) (path : List ℕ) (log : Log)
+    → MayEndAs (Kept (AllExpected names)) run own log
+    → Finished names path result made (progress run own)
+    → result ≡ Ok status
+    → Exits (Some names) status log
+exits_ok {status} {made} {run} {own} names path log last it is_ok =
+    let ended : FromNowOn names run (Exits (Some names) status) =
+      subst (λ result. Finished names path result made (progress run own)) is_ok it in
+    ended log last.may_be (kept_at_end {𝓁} names log last)
+
+none_renamed : (names : Names) (dir : Progress) (log : Log)
+    → ((id : ℕ) → dir.opened < id → history id log ≡ [])
+    → MadeNoDraft names dir
+    → did (is_good "renameat2") 5 log ≡ false
+none_renamed _ _ _ no_others (inl few) =
+    ap (any (is_good "renameat2")) (no_others 5 (omega only few))
+none_renamed _ _ _ no_others (inr (three, _)) =
+    ap (any (is_good "renameat2")) (no_others 5 (omega only three))
+
+none_created : (names : Names) (dir : Progress) (log : Log)
+    → MayBe dir.run log
+    → WithFiles (AllExpected names) log
+    → ((id : ℕ) → dir.opened < id → history id log ≡ [])
+    → MadeNoDraft names dir
+    → did is_creation 3 log ≡ false
+none_created _ _ _ _ _ no_others (inl few) = ap (any is_creation) (no_others 3 (omega only few))
+none_created _ _ log is_now kept _ (inr (_, never)) = never log is_now kept
+
+pub exits_unmade {𝓁} : {E : Type 0} {result : Result ℕ E} {error : E} {made : Bool} {run : Run}
+    {own : List Exchange} (names : Names) (path : List ℕ) (log : Log)
+    → MayEndAs (Kept (AllExpected names)) run own log
+    → Finished names path result made (progress run own)
+    → result ≡ Err error
+    → made ≡ false
+    → Exits (Some names) 1 log
+exits_unmade {run} {own} names path log last it is_error is_made =
+    let dir = progress run own in
+    let unmade = never_made names path dir it is_error is_made in
+    inr (inr (refl, none_renamed names dir log last.no_others unmade,
+        inl
+          (none_created names dir log last.may_be (kept_at_end {𝓁} names log last) last.no_others
+            unmade)))
+
+-- The removal is the session after `dir`'s last. Its answer doesn't matter.
+removed_by : (names : Names) (path : List ℕ) (dir : Progress) (log : Log) (call : Exchange)
+    → MayBe dir.run log
+    → WithFiles (AllExpected names) log
+    → history (suc dir.opened) log ≡ [ call ]
+    → IsRemoval (path ++ [ 0 ]) call
+    → LeftDraft names path dir
+    → (did (is_good "renameat2") 5 log ≡ false)
+      × ((did is_creation 3 log ≡ false)
+        ⊎ ((did (is_call "unlinkat") 5 log ≡ true) ⊎ (did (is_call "unlinkat") 6 log ≡ true)))
+removed_by _ _ _ log call _ _ whole is (_, inl four) =
+    let alone : history 5 log ≡ [ call ] = (λ i. history (suc (sym four i)) log) ∙ whole in
+    let not_renamed : did (is_good "renameat2") 5 log ≡ false =
+      (λ i. any (is_good "renameat2") (alone i))
+      ∙ λ i. any (is_good "renameat2") [ record call { request = sym is i } ] in
+    let asked : did (is_call "unlinkat") 5 log ≡ true =
+      (λ i. any (is_call "unlinkat") (alone i))
+      ∙ λ i. any (is_call "unlinkat") [ record call { request = sym is i } ] in
+    (not_renamed, inr (inl asked))
+removed_by names path _ log call is_now kept whole is (_, inr (five, tried)) =
+    let alone : history 6 log ≡ [ call ] = (λ i. history (suc (sym five i)) log) ∙ whole in
+    let asked : did (is_call "unlinkat") 6 log ≡ true =
+      (λ i. any (is_call "unlinkat") (alone i))
+      ∙ λ i. any (is_call "unlinkat") [ record call { request = sym is i } ] in
+    (it_failed_to names path (history 5 log) (tried log is_now kept), inr (inr asked))
+
+pub exits_removed {𝓁} : {E : Type 0} {result : Result ℕ E} {error : E} {made : Bool} {run : Run}
+    {old new : List Exchange} {Gives : Exchange → Type 0} {shown : List ℕ} (names : Names)
+    (path : List ℕ) (log : Log)
+    → MayEndAs (Kept (AllExpected names)) run new log
+    → Finished names path result made (progress run old)
+    → result ≡ Err error
+    → made ≡ true
+    → shown ≡ path
+    → Answers run old new (IsRemoval (shown ++ [ 0 ])) Gives
+    → Exits (Some names) 1 log
+exits_removed {run} {old} names path log last it is_error is_made same removal =
+    let dir = progress run old in
+    let kept = kept_at_end {𝓁} names log last in
+    let whole =
+      is_whole {𝓁} (after (next dir) removal.call) log removal.is_over.0 removal.is_over.1
+        last.may_be kept.0 in
+    let (not_renamed, asked) =
+      removed_by names path dir log removal.call last.may_be kept whole (is_removal_of {call = removal.call} same removal.is)
+        (left_behind names path dir it is_error is_made) in
+    inr (inr (refl, not_renamed, asked))
